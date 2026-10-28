@@ -85,7 +85,7 @@ def _run_image(app, path: str) -> None:
     print(f"[detect_smoke] annotated image written to {out_path}")
 
 
-def _run_webcam(app, cfg) -> None:
+def _run_webcam(app, cfg, max_frames: int = 0) -> None:
     cap = cv2.VideoCapture(cfg.camera.index)
     if not cap.isOpened():
         print("[detect_smoke] webcam could not be opened")
@@ -94,7 +94,6 @@ def _run_webcam(app, cfg) -> None:
     cap.set(cv2.CAP_PROP_FRAME_HEIGHT, cfg.camera.height)
     print("[detect_smoke] webcam opened; press 'q' to quit")
     no_display = os.environ.get("FRS_NO_DISPLAY") == "1"
-    max_frames = int(os.environ.get("FRS_MAX_FRAMES", "0"))  # 0 = run until 'q'
     frame_idx = 0
     while True:
         ok, frame = cap.read()
@@ -143,7 +142,7 @@ def main() -> None:
     if args.image:
         _run_image(app, args.image)
 
-    _run_webcam(app, load_config())
+    _run_webcam(app, load_config(), max_frames=args.max_frames)
 
 
 if __name__ == "__main__":
