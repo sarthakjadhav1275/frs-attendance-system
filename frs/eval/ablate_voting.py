@@ -105,6 +105,9 @@ def main() -> int:
     args = parser.parse_args()
 
     scores_path = Path(args.scores)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+
     if not scores_path.exists():
         print(f"[ablate_voting] ERROR: scores file not found: {scores_path}")
         return 1
@@ -114,8 +117,7 @@ def main() -> int:
     frr_1, far_1 = _single_frame_rates(person_scores, args.tau)
     frr_v, far_v = _voting_rates(person_scores, args.tau, args.k, args.n)
 
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", newline="", encoding="utf-8") as fh:
+    with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(["setting", "k", "n", "tau", "FRR", "FAR"])
         writer.writerow(["single_frame", 1, 1, f"{args.tau:.4f}", f"{frr_1:.4f}", f"{far_1:.4f}"])

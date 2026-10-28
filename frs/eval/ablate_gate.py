@@ -55,6 +55,8 @@ def main() -> int:
 
     scores_path = Path(args.scores)
     gate_path = Path(args.gate)
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
     if not scores_path.exists() or not gate_path.exists():
         print(f"[ablate_gate] ERROR: one or both score files not found")
@@ -65,8 +67,7 @@ def main() -> int:
 
     all_conditions = sorted(set(baseline.keys()) | set(gated.keys()))
 
-    Path(args.out).parent.mkdir(parents=True, exist_ok=True)
-    with open(args.out, "w", newline="", encoding="utf-8") as fh:
+    with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
         writer.writerow(["condition", "n_genuine", "n_impostor",
                          "frr_baseline", "far_baseline", "rej_baseline",
