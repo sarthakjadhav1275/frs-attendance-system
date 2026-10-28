@@ -1,0 +1,64 @@
+# FRS configuration.
+#
+# Every threshold and tunable parameter lives here. Values marked "calibrate"
+# are placeholders chosen from the experiment plan (E2 for thresholds, E3 for
+# the quality gate, E4 for voting, E5 for liveness). They are NOT final answers
+# and must be re-derived before any claim is made in docs/results.md.
+
+# --- Model / runtime -------------------------------------------------------
+model:
+  name: buffalo_l          # InsightFace model pack (SCRFD detector + ArcFace embedder)
+  det_size: [640, 640]     # inference resolution for the detector
+  det_score: 0.5           # detector confidence floor
+  providers:               # ONNX Runtime execution providers, in priority order
+    - CUDAExecutionProvider
+    - TensorrtExecutionProvider
+    - CPUExecutionProvider
+
+# --- Camera ----------------------------------------------------------------
+camera:
+  index: 0                 # default webcam
+  width: 640
+  height: 480
+  fps: 30
+
+# --- Quality gate (calibrate in E3) ----------------------------------------
+quality:
+  min_face_px: 60          # smallest allowed face width in pixels
+  max_yaw_deg: 30          # pose limits
+  max_pitch_deg: 20
+  blur_min: 100.0          # minimum variance of Laplacian (sharpness)
+
+# --- Voting / decision (calibrate in E4) ------------------------------------
+decision:
+  n: 5                     # number of recent frames to consider
+  k: 3                     # at least k of n must agree on the same person
+  embed_every_n_frames: 3  # run the embedder only every N frames per track
+
+# --- Similarity thresholds (calibrate in E2) -------------------------------
+thresholds:
+  tau_attendance: 0.35     # cosine threshold, attendance mode
+  tau_entry: 0.50          # cosine threshold, entry mode (stricter)
+  margin_delta: 0.05       # best minus second-best gap required
+
+# --- Liveness (calibrate in E5) --------------------------------------------
+liveness:
+  passive_threshold: 0.5   # passive anti-spoof score cutoff
+  challenge_timeout_s: 5   # time allowed to complete blink / head turn
+  blink_ear_threshold: 0.19 # eye aspect ratio below this counts as a blink
+  yaw_change_deg: 20       # head-turn magnitude required by the challenge
+
+# --- Operational tuning ----------------------------------------------------
+operation:
+  cooldown_s: 5            # duplicate suppression window
+  door_open_s: 3           # simulated unlock duration
+  enroll_images_needed: 5  # minimum captures per person (FR-1)
+  enroll_prompt_interval_s: 2  # how often to re-issue a guided prompt
+
+# --- Storage / security ----------------------------------------------------
+storage:
+  db_path: data/frs.db
+  admin_password: admin    # hashed before use; override in a local override file
+  cors_origin: http://localhost:5173
+  bind_host: 127.0.0.1
+  mode: attendance         # attendance | entry

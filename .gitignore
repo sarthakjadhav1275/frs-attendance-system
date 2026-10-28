@@ -1,0 +1,42 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Project data (never commit)
+data/
+models/
+results/
+*.db
+*.sqlite
+*.sqlite3
+*.npz
+
+# Face data, embeddings, weights
+*.onnx
+!models/*.onnx.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Local scratch
+*.log
+# smoke-test outputs
+data/*.detected.jpg
+*.log
