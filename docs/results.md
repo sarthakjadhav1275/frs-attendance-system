@@ -325,3 +325,25 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
   - Strict compliance with Ground Rule 1: No synthetic or fake volunteer scores invented to draw unverified curves. Thresholds in `config.yaml` remain default prototype baselines ($\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \text{margin}_\delta=0.05$).
 
 
+---
+
+## Hardening: T4 Presentation-Attack (PAD) Evaluation Status
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Module**: `frs/eval/spoof_tests.py`
+- **Tests**: `tests/test_spoof.py` (2 passed)
+- **Data Check**:
+  - `data/eval/spoof/` directory check: Not found.
+  - Manifest `spoof_manifest.csv`: Not found.
+- **Formal Status**: **T4 blocked on PAD dataset: need print, replay, and mask attack samples.**
+- **Action Taken**:
+  - Implemented ISO/IEC 30107-3 compliant PAD evaluation harness in `frs/eval/spoof_tests.py`:
+    - Detailed row schema tracking: `subject_id`, `attack_type`, `device`, `distance_cm`, `angle_deg`, `liveness_score`, `liveness_decision`, `final_decision`, `mode`, `timestamp_utc`.
+    - Calculation of APCER per attack species with Wilson 95% CIs.
+    - Calculation of worst-case APCER across species with Wilson 95% CI.
+    - Calculation of BPCER from bona fide presentations with Wilson 95% CI.
+    - Automatic security recommendation warning if worst-case APCER > 1%: *"not suitable for unattended security without additional hardware (for example a near-infrared camera)"*.
+  - Strict compliance with Ground Rule 1: Previous ungrounded 3-row spoof table removed from claims. Quantitative evaluation will be executed upon physical presentation attack capture.
+
+
+
