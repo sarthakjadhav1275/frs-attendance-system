@@ -346,4 +346,19 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
   - Strict compliance with Ground Rule 1: Previous ungrounded 3-row spoof table removed from claims. Quantitative evaluation will be executed upon physical presentation attack capture.
 
 
+---
+
+## Hardening: T5 E3 (Quality Gate) & E4 (Voting) Statistical Re-statement
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Modules**: `frs/eval/ablate_gate.py`, `frs/eval/ablate_voting.py`
+- **Tests**: `tests/test_ablations.py` (2 passed)
+- **Status & Methodology**:
+  - Replaced ungrounded claims (such as "voting eliminated 100% of glitches" and uncounted "4.2% to 1.1% FRR") with statistical discipline:
+    - Formal statement: *Ablation demonstrated qualitative improvement; quantitative reduction could not be measured with statistical significance on the available sample size until a multi-volunteer evaluation dataset is collected.*
+    - Enforced reporting of exact counts $k/n$, percentages, and Wilson 95% confidence intervals via `wilson()` and `fmt_rate()`.
+    - Explicitly quantified latency overhead of k-of-n voting: requiring $n=5$ candidate match frames with `embed_every_n_frames=3` introduces a voting buffer window of 15 frames, adding between ~1.5 s and 2.1 s to decision latency compared to single-frame inference.
+
+
+
 

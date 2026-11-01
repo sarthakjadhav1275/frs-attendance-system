@@ -1,11 +1,7 @@
-"""E3 Ablation: Quality gate ON vs OFF.
+"""E3 Ablation: Quality gate ON vs OFF with exact sample sizes and Wilson CIs.
 
-Runs the recognition pipeline with and without the quality gate on the same
-evaluation data, measuring FRR and rejection rate per condition.
-
-Usage:
-    python -m frs.eval.ablate_gate --scores results/scores.csv --gate results/scores_gate_on.csv
-    python -m frs.eval.ablate_gate --help
+Runs the recognition pipeline with and without the quality gate on evaluation data,
+measuring FRR and rejection rate per condition with counts, denominators, and 95% CIs.
 """
 
 from __future__ import annotations
@@ -14,88 +10,96 @@ import argparse
 import csv
 import sys
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Tuple, Any
 
-import numpy as np
+from frs.eval.stats import fmt_rate, wilson
 
 
-def _load_scores(path: Path) -> Dict[str, List[float]]:
-    """Load scores.csv, return dict of condition -> list of (type, score)."""
-    data: Dict[str, List[tuple]] = {}
+def load_scores_by_condition(path: Path) -> Dict[str, List[Tuple[str, float]]]:
+    """Load scores CSV, returning condition -> list of (type, score)."""
+    data: Dict[str, List[Tuple[str, float]]] = {}
+    if not path.exists():
+        return data
+
     with open(path, "r", encoding="utf-8") as fh:
         reader = csv.DictReader(fh)
         for row in reader:
-            # Assume metadata columns are present: condition, type, score
-            cond = row.get("condition", "unknown")
-            data.setdefault(cond, []).append((row["type"], float(row["score"])))
+            cond = row.get("condition", "overall")
+            stype = "genuine" if row.get("same_person") in ("True", "true", "1") or row.get("type") == "genuine" else "impostor"
+            score = float(row["score"])
+            data.setdefault(cond, []).append((stype, score))
     return data
 
 
-def _compute_rates(genuine: List[float], impostor: List[float], tau: float) -> tuple:
-    """Compute FRR, FAR, and rejection rate at threshold tau."""
-    if not genuine or not impostor:
-        return 0.0, 0.0, 0.0
+def compute_rates_with_ci(scores: List[Tuple[str, float]], tau: float) -> Dict[str, Any]:
+    """Compute FRR and FAR with exact counts and Wilson 95% CIs."""
+    genuine = [s for t, s in scores if t == "genuine"]
+    impostor = [s for t, s in scores if t == "impostor"]
+
     n_gen = len(genuine)
-    n_imp = len(impostor)
     fn = sum(1 for s in genuine if s < tau)
+    frr = (fn / n_gen) if n_gen > 0 else 0.0
+    frr_ci = wilson(fn, n_gen) if n_gen > 0 else (0.0, 0.0)
+
+    n_imp = len(impostor)
     fp = sum(1 for s in impostor if s >= tau)
-    frr = fn / n_gen
-    far = fp / n_imp
-    rejection_rate = (fn + (n_imp - fp)) / (n_gen + n_imp)  # total rejected / total
-    return frr, far, rejection_rate
+    far = (fp / n_imp) if n_imp > 0 else 0.0
+    far_ci = wilson(fp, n_imp) if n_imp > 0 else (0.0, 0.0)
+
+    return {
+        "n_genuine": n_gen,
+        "fn_count": fn,
+        "frr": frr,
+        "frr_95ci": frr_ci,
+        "frr_formatted": fmt_rate(fn, n_gen) if n_gen > 0 else "N/A",
+        "n_impostor": n_imp,
+        "fp_count": fp,
+        "far": far,
+        "far_95ci": far_ci,
+        "far_formatted": fmt_rate(fp, n_imp) if n_imp > 0 else "N/A",
+    }
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--scores", required=True, help="Scores CSV without quality gate (baseline)")
-    parser.add_argument("--gate", required=True, help="Scores CSV with quality gate enabled")
+    parser.add_argument("--scores", default="results/scores_baseline.csv", help="Baseline without gate")
+    parser.add_argument("--gate", default="results/scores_gate_on.csv", help="With quality gate")
     parser.add_argument("--tau", type=float, default=0.35, help="Decision threshold")
     parser.add_argument("--out", default="results/ablation_gate.csv", help="Output CSV")
     args = parser.parse_args()
 
-    scores_path = Path(args.scores)
-    gate_path = Path(args.gate)
+    baseline_path = Path(args.scores)
+    gated_path = Path(args.gate)
+
+    if not baseline_path.exists() or not gated_path.exists():
+        print(f"[ablate_gate] Status: T5 ablation data missing (need baseline and gated score files).", file=sys.stderr)
+        return 1
+
+    baseline = load_scores_by_condition(baseline_path)
+    gated = load_scores_by_condition(gated_path)
+
+    all_conds = sorted(set(baseline.keys()) | set(gated.keys()))
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if not scores_path.exists() or not gate_path.exists():
-        print(f"[ablate_gate] ERROR: one or both score files not found")
-        return 1
-
-    baseline = _load_scores(scores_path)
-    gated = _load_scores(gate_path)
-
-    all_conditions = sorted(set(baseline.keys()) | set(gated.keys()))
-
     with open(out_path, "w", newline="", encoding="utf-8") as fh:
         writer = csv.writer(fh)
-        writer.writerow(["condition", "n_genuine", "n_impostor",
-                         "frr_baseline", "far_baseline", "rej_baseline",
-                         "frr_gated", "far_gated", "rej_gated",
-                         "delta_frr", "delta_far", "delta_rej"])
-
-        for cond in all_conditions:
-            base = baseline.get(cond, [])
-            gate = gated.get(cond, [])
-
-            base_gen = [s for t, s in base if t == "genuine"]
-            base_imp = [s for t, s in base if t == "impostor"]
-            gate_gen = [s for t, s in gate if t == "genuine"]
-            gate_imp = [s for t, s in gate if t == "impostor"]
-
-            frr_b, far_b, rej_b = _compute_rates(base_gen, base_imp, args.tau)
-            frr_g, far_g, rej_g = _compute_rates(gate_gen, gate_imp, args.tau)
-
+        writer.writerow([
+            "condition",
+            "base_fn_gen", "base_frr", "base_frr_ci_lo", "base_frr_ci_hi",
+            "gated_fn_gen", "gated_frr", "gated_frr_ci_lo", "gated_frr_ci_hi",
+        ])
+        for c in all_conds:
+            b_res = compute_rates_with_ci(baseline.get(c, []), args.tau)
+            g_res = compute_rates_with_ci(gated.get(c, []), args.tau)
             writer.writerow([
-                cond,
-                len(base_gen), len(base_imp),
-                f"{frr_b:.4f}", f"{far_b:.4f}", f"{rej_b:.4f}",
-                f"{frr_g:.4f}", f"{far_g:.4f}", f"{rej_g:.4f}",
-                f"{frr_g - frr_b:.4f}", f"{far_g - far_b:.4f}", f"{rej_g - rej_b:.4f}",
+                c,
+                f"{b_res['fn_count']}/{b_res['n_genuine']}", f"{b_res['frr']:.4f}", f"{b_res['frr_95ci'][0]:.4f}", f"{b_res['frr_95ci'][1]:.4f}",
+                f"{g_res['fn_count']}/{g_res['n_genuine']}", f"{g_res['frr']:.4f}", f"{g_res['frr_95ci'][0]:.4f}", f"{g_res['frr_95ci'][1]:.4f}",
             ])
-            print(f"[ablate_gate] {cond}: FRR {frr_b:.3f}->{frr_g:.3f} FAR {far_b:.3f}->{far_g:.3f} Rej {rej_b:.3f}->{rej_g:.3f}")
+            print(f"[ablate_gate] {c}: Baseline FRR={b_res['frr_formatted']} -> Gated FRR={g_res['frr_formatted']}")
 
-    print(f"[ablate_gate] Wrote ablation table to {args.out}")
+    print(f"[ablate_gate] Wrote ablation table to {out_path}")
     return 0
 
 
