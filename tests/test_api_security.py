@@ -31,7 +31,9 @@ def reset_security_state():
     with db._connect() as conn:
         conn.execute("DELETE FROM admin_auth")
     yield
-
+    throttler._failures.clear()
+    throttler._lockouts.clear()
+    token_manager._tokens.clear()
 
 def test_t7a_default_password_rejected_on_setup():
     client = TestClient(app)
@@ -194,4 +196,3 @@ def test_t7f_logs_do_not_contain_secrets():
     # Confirm secrets are not printed to logs
     assert secret_pw not in log_content
     assert tok not in log_content
-

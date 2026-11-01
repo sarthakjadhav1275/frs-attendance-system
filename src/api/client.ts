@@ -77,6 +77,16 @@ class ApiClient {
     return res.data;
   }
 
+  async getAuthStatus(): Promise<{ setup_required: boolean; mode: string }> {
+    const res = await this.client.get("/auth/status");
+    return res.data;
+  }
+
+  async setupPassword(password: string): Promise<{ token: string; message: string }> {
+    const res = await this.client.post("/auth/setup", { password });
+    return res.data;
+  }
+
   async login(password: string): Promise<{ token: string }> {
     const res = await this.client.post("/auth/login", { password });
     return res.data;

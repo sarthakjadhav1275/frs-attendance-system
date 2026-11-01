@@ -207,6 +207,23 @@ def cmd_list(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_set_password(args: argparse.Namespace) -> int:
+    """Set or reset the admin password directly."""
+    from frs.service.auth import hash_password, PasswordPolicyError
+    from frs.service.db import Database
+
+    password = args.password.strip()
+    try:
+        h = hash_password(password)
+        db = Database()
+        db.set_admin_password_hash(h)
+        print(f"Admin password successfully updated.")
+        return 0
+    except PasswordPolicyError as e:
+        print(f"Error: {e}")
+        return 1
+
+
 def cmd_remove(args: argparse.Namespace) -> int:
     """Remove a person from the gallery."""
     gal = _load_gallery()
@@ -237,6 +254,10 @@ def main() -> int:
     p_remove = sub.add_parser("remove", help="Remove a person")
     p_remove.add_argument("--name", required=True, help="Person's name")
     p_remove.set_defaults(func=cmd_remove)
+
+    p_set_pw = sub.add_parser("set-password", help="Set or reset admin password")
+    p_set_pw.add_argument("--password", required=True, help="New admin password (at least 8 chars, not 'admin')")
+    p_set_pw.set_defaults(func=cmd_set_password)
 
     args = parser.parse_args()
     return args.func(args)

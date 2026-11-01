@@ -21,8 +21,7 @@ def test_config():
     db.remove_person("test_user")
     yield cfg
     db.remove_person("test_user")
-    with db._connect() as conn:
-        conn.execute("DELETE FROM admin_auth")
+    token_manager._tokens.pop("admin_token", None)
 
 
 def _auth():

@@ -4,6 +4,7 @@ import { api } from "../api/client";
 interface AuthContextType {
   token: string | null;
   login: (password: string) => Promise<void>;
+  setupPassword: (password: string) => Promise<void>;
   logout: () => void;
   authenticated: boolean;
 }
@@ -35,6 +36,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setToken(res.token);
   };
 
+  const setupPassword = async (password: string) => {
+    const res = await api.setupPassword(password);
+    api.setToken(res.token);
+    localStorage.setItem("frs_token", res.token);
+    setToken(res.token);
+  };
+
   const logout = () => {
     api.setToken(null);
     localStorage.removeItem("frs_token");
@@ -42,7 +50,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ token, login, logout, authenticated: !!token }}>
+    <AuthContext.Provider value={{ token, login, setupPassword, logout, authenticated: !!token }}>
       {children}
     </AuthContext.Provider>
   );
