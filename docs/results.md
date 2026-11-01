@@ -360,5 +360,45 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
     - Explicitly quantified latency overhead of k-of-n voting: requiring $n=5$ candidate match frames with `embed_every_n_frames=3` introduces a voting buffer window of 15 frames, adding between ~1.5 s and 2.1 s to decision latency compared to single-frame inference.
 
 
+---
+
+## Hardening: T6 Honest Model Decision Table (buffalo_l vs. buffalo_s)
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Hardware Profile**: AMD Ryzen 5 4600H (6 cores / 12 threads), 16 GB RAM; NVIDIA GTX 1650 (CUDA provider uninitialized due to missing ONNX Runtime DLL dependencies; evaluated on CPUExecutionProvider).
+- **Benchmark Source**: `results/bench/20261101_164308/` (500 frames, 20 warmup frames, 640x480 resolution, SHA256: `14f285d5bf363a7a29359d9c4fa2f8691c2da01e7e8cd68703f430852d2554b8`).
+
+### Decision Table
+
+| Metric / Dimension | buffalo_l (Heavyweight) | buffalo_s (Lightweight) | Evaluation Source / Status |
+| :--- | :---: | :---: | :--- |
+| **Detector Architecture** | SCRFD-10G (ResNet-like) | SCRFD-500M (MobileNet-like) | InsightFace Model Spec |
+| **Embedder Architecture** | ArcFace ResNet-50 (512-d) | MobileFaceNet (512-d) | InsightFace Model Spec |
+| **On-Disk Model Size** | ~325.5 MB | ~158.4 MB | Measured file size |
+| **Detection Latency (Mean)** | 129.20 ms | 31.34 ms | T2 Benchmark (`bench.py`) |
+| **Detection Latency (P95)** | 151.86 ms | 46.01 ms | T2 Benchmark (`bench.py`) |
+| **Embedding Latency (Mean)** | 73.93 ms | 28.44 ms | T2 Benchmark (`bench.py`) |
+| **Embedding Latency (P95)** | 90.78 ms | 41.12 ms | T2 Benchmark (`bench.py`) |
+| **Pipeline Latency (Mean)** | 216.70 ms | 74.53 ms | T2 Benchmark (`bench.py`) |
+| **Pipeline Latency (P95)** | 258.67 ms | 104.92 ms | T2 Benchmark (`bench.py`) |
+| **Effective Throughput (CPU)** | **4.65 FPS** | **13.85 FPS** | T2 Benchmark (`bench.py`) |
+| **Attendance Decision Latency (Mean)** | 7,385.42 ms | 2,134.30 ms | T2 Benchmark (30 trials) |
+| **Entry Decision Latency (Mean)** | 7,057.32 ms | 2,118.51 ms | T2 Benchmark (30 trials) |
+| **d-prime ($d'$) (Cross-Session)** | *Not measured* | *Not measured* | Blocked on multi-session data (T3) |
+| **TAR @ FAR $\le 0.01$** | *Not measured* | *Not measured* | Blocked on multi-session data (T3) |
+| **FPIR ($N=50$) @ $\tau=0.50$** | *Not measured* | *Not measured* | Blocked on multi-session data (T3) |
+
+### Engineering Recommendation
+1. **Deployment on Target Hardware (CPU / GTX 1650 without working CUDA)**:
+   - **Recommendation**: Deploy **`buffalo_s`** for local real-time operational use.
+   - **Justification**: On CPU execution, `buffalo_l` achieves only 4.65 FPS and requires ~7.1–7.4 seconds per admission decision, failing the spec latency target of $\le 1.5$ s. In contrast, `buffalo_s` delivers 13.85 FPS and reduces decision latency by **3.4x** down to ~2.1 s.
+2. **GPU Deployment**:
+   - `buffalo_l` is only recommended where an operational CUDA/TensorRT runtime is validated and measured to meet the $\le 1.5$ s admission decision target.
+3. **Thresholding & Margin**:
+   - The decision margin parameter is strictly standardized as `margin_delta` ($\delta = 0.05$) in `config.yaml`.
+   - Separation is quantified via $d'$ rather than raw gap once multi-session evaluation data is captured.
+
+
+
 
 
