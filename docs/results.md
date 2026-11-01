@@ -237,3 +237,17 @@ Generated artifacts: `results/e1_model_comparison.csv` and `results/e1_compariso
 - **OpenCV Version**: 5.0.0
 - **Frontend Build**: Vite 5 build successful (2131 modules transformed, 0 errors)
 - **Artifact**: `results/env.json`
+
+
+---
+
+## Hardening: T1 Statistics Helper
+- **Date**: 2026-11-01
+- **Module**: `frs/eval/stats.py`
+- **Tests**: `tests/test_stats.py`
+- **Capabilities**:
+  - `wilson(k, n, z=1.96)`: 95% Wilson score confidence intervals for proportions.
+  - `rule_of_three(n)`: Conservative 95% upper bound for zero observed errors.
+  - `fmt_rate(k, n)`: Standardised rate formatter with percentage and CI.
+  - `bootstrap_ci(x, stat, n_boot, alpha, seed)`: Non-parametric empirical bootstrap confidence interval.
+- **Verification**: Verified boundary conditions ($k=0 \to \text{lo}=0$, $k=n \to \text{hi}=1$), benchmark example assertions, and exception handling for negative counts/non-positive denominators.
