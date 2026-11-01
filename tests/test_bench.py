@@ -50,3 +50,4 @@ def test_run_pipeline_benchmark_smoke(tmp_path):
     for stage in ["detect_ms", "track_ms", "quality_ms", "liveness_ms", "embed_ms", "match_ms", "decision_ms", "total_ms", "fps"]:
         assert stage in summary
         assert summary[stage]["mean"] >= 0.0
+

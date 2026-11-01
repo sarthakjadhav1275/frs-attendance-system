@@ -63,3 +63,4 @@ def test_run_identification_experiment_synthetic(tmp_path):
     assert "proposed_thresholds" in res
     assert (tmp_path / "proposed_thresholds.yaml").exists()
     assert (tmp_path / "fnir_fpir_vs_N.png").exists()
+

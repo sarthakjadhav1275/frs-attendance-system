@@ -45,3 +45,4 @@ def test_compute_roc_and_eer():
 
     eer, tau_eer = compute_eer(fars, tars, taus)
     assert eer == 0.0
+

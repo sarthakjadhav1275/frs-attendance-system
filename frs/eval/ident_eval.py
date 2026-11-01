@@ -231,3 +231,4 @@ def _plot_fpir_vs_N(results_by_N: Dict[int, Dict[str, Any]], out_path: Path) -> 
     fig.tight_layout()
     fig.savefig(out_path, dpi=150)
     plt.close(fig)
+

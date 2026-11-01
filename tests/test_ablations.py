@@ -35,3 +35,4 @@ def test_compute_voting_comparison():
     assert "voting" in res
     assert "latency_cost" in res
     assert "overhead_description" in res["latency_cost"]
+

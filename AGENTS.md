@@ -53,6 +53,7 @@ FastAPI api), `web/` (separate React frontend), `frs/eval` (experiments),
 - Ask before adding a dependency that is not listed above.
 - Small, reviewable changes. After each stage: run tests, tick the checklist
   in `docs/IMPLEMENTATION_PLAN.md`, update the README.
+- Follow GRAVITAS runtime discipline (`.agents/rules/gravitas.md`): ground before mutating, verify with executable evidence before marking done.
 
 ## Conventions
 - Type hints everywhere, docstrings that state shapes and units

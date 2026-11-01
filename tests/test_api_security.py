@@ -194,3 +194,4 @@ def test_t7f_logs_do_not_contain_secrets():
     # Confirm secrets are not printed to logs
     assert secret_pw not in log_content
     assert tok not in log_content
+

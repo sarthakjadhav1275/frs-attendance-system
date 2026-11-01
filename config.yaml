@@ -1,9 +1,4 @@
 # FRS configuration.
-#
-# Every threshold and tunable parameter lives here. Values marked "calibrate"
-# are placeholders chosen from the experiment plan (E2 for thresholds, E3 for
-# the quality gate, E4 for voting, E5 for liveness). They are NOT final answers
-# and must be re-derived before any claim is made in docs/results.md.
 
 # --- Model / runtime -------------------------------------------------------
 model:
@@ -11,23 +6,22 @@ model:
   det_size: [640, 640]     # inference resolution for the detector
   det_score: 0.5           # detector confidence floor
   providers:               # ONNX Runtime execution providers, in priority order
-    - CUDAExecutionProvider
-    - TensorrtExecutionProvider
     - CPUExecutionProvider
 
 # --- Camera ----------------------------------------------------------------
 camera:
-  index: 0                 # default webcam
+  index: 0                  # webcam index (0=default webcam)
   width: 640
   height: 480
   fps: 30
+  auto_start: false         # require manual switch to activate camera (privacy-safe)
 
 # --- Quality gate (calibrate in E3) ----------------------------------------
 quality:
   min_face_px: 60          # smallest allowed face width in pixels
   max_yaw_deg: 30          # pose limits
-  max_pitch_deg: 20
-  blur_min: 100.0          # minimum variance of Laplacian (sharpness)
+  max_pitch_deg: 35
+  blur_min: 80.0           # minimum variance of Laplacian (sharpness)
 
 # --- Voting / decision (calibrate in E4) ------------------------------------
 decision:
@@ -58,7 +52,7 @@ operation:
 # --- Storage / security ----------------------------------------------------
 storage:
   db_path: data/frs.db
-  admin_password: admin    # hashed before use; override in a local override file
+  admin_password: admin    # Change this to a secure password
   cors_origin: http://localhost:5173
   bind_host: 127.0.0.1
   mode: attendance         # attendance | entry

@@ -52,3 +52,4 @@ def test_check_pad_dataset_missing(tmp_path):
     valid, msg, stats = check_pad_dataset(p)
     assert not valid
     assert "need print, replay, and mask attack samples" in msg
+

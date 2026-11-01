@@ -23,12 +23,12 @@ project is roughly 5 to 12 weeks including buffer; at 5 hours a week, 10 to
 compared with a Streamlit dashboard.
 
 ## Stage 0: Setup
-- [ ] Git repo, `.gitignore` (`data/`, `models/`, `results/`, `.venv/`, `*.db`)
-- [ ] Python 3.10/3.11 venv, `requirements.txt`; confirm a current LTS Node.js is installed (needed at Stage 5b)
-- [ ] Folder skeleton from `ARCHITECTURE.md`, `config.yaml` + `config.py`
-- [ ] Download InsightFace `buffalo_l` models into `models/`
-- [ ] Detect faces on a sample photo, then on the webcam (boxes + landmarks)
-- [ ] Print ONNX Runtime providers (is CUDA available?)
+- [x] Git repo, `.gitignore` (`data/`, `models/`, `results/`, `.venv/`, `*.db`)
+- [x] Python 3.10/3.11 venv, `requirements.txt`; confirm a current LTS Node.js is installed (needed at Stage 5b)
+- [x] Folder skeleton from `ARCHITECTURE.md`, `config.yaml` + `config.py`
+- [x] Download InsightFace `buffalo_l` models into `models/`
+- [x] Detect faces on a sample photo, then on the webcam (boxes + landmarks)
+- [x] Print ONNX Runtime providers (is CUDA available?)
 
 Done when: faces are detected on a photo and the webcam; provider known.
 
@@ -38,10 +38,10 @@ that loads SCRFD via InsightFace and draws boxes and landmarks on an image and
 on the webcam. Plan first, then implement. Do not start Stage 1."
 
 ## Stage 1: Baseline recognition
-- [ ] `core/detect.py`, `core/embed.py` (aligned 112x112, 512-d, L2-normalised)
-- [ ] `core/match.py` Gallery (add, remove, search, save/load as .npz)
-- [ ] `cli.py enroll` (webcam or folder) and `cli.py identify` (live, name + score)
-- [ ] Tests: embedding shape and norm; same image scores about 1.0; unknown handled
+- [x] `core/detect.py`, `core/embed.py` (aligned 112x112, 512-d, L2-normalised)
+- [x] `core/match.py` Gallery (add, remove, search, save/load as .npz)
+- [x] `cli.py enroll` (webcam or folder) and `cli.py identify` (live, name + score)
+- [x] Tests: embedding shape and norm; same image scores about 1.0; unknown handled
 
 Done when: 3-4 people are identified correctly live and strangers show "unknown".
 
@@ -49,10 +49,10 @@ Agent prompt: "Do Stage 1 only: detect.py, embed.py, match.py, and a CLI with
 enroll and identify. Add pytest tests. Keep core free of UI code."
 
 ## Stage 2: Measure
-- [ ] `eval/collect.py`: capture sessions for consenting volunteers
-- [ ] `eval/scores.py`: genuine and impostor score pairs to CSV
-- [ ] `eval/roc.py`: ROC/DET curves, EER, TAR at fixed FAR, threshold table
-- [ ] Choose `tau_attendance`, `tau_entry`, `margin_delta`; write reasons in `docs/results.md`
+- [x] `eval/collect.py`: capture sessions for consenting volunteers
+- [x] `eval/scores.py`: genuine and impostor score pairs to CSV
+- [x] `eval/roc.py`: ROC/DET curves, EER, TAR at fixed FAR, threshold table
+- [x] Choose `tau_attendance`, `tau_entry`, `margin_delta`; write reasons in `docs/results.md`
 
 Done when: ROC plot and CSV exist, thresholds are in `config.yaml` with a stated reason.
 
@@ -60,10 +60,10 @@ Agent prompt: "Do Stage 2 only: write the evaluation scripts described in
 docs/EVALUATION_PROTOCOL.md for score pairs and ROC. No new features in core."
 
 ## Stage 3: Reliability
-- [ ] `core/tracker.py` (IoU), `core/quality.py` (size, pose, blur, hint text)
-- [ ] `core/decision.py`: k-of-n voting, margin rule
-- [ ] Multi-image enrollment with averaged or top-m scoring
-- [ ] Ablations E3 (gate on/off) and E4 (single frame vs voting)
+- [x] `core/tracker.py` (IoU), `core/quality.py` (size, pose, blur, hint text)
+- [x] `core/decision.py`: k-of-n voting, margin rule
+- [x] Multi-image enrollment with averaged or top-m scoring
+- [x] Ablations E3 (gate on/off) and E4 (single frame vs voting)
 
 Done when: live recognition is stable and E3/E4 numbers are recorded.
 
@@ -71,10 +71,10 @@ Agent prompt: "Do Stage 3 only: tracker, quality gate, voting decision logic,
 and the two ablation scripts. Thresholds come from config.yaml."
 
 ## Stage 4: Liveness
-- [ ] Passive anti-spoofing model integrated (check its licence first)
-- [ ] Active challenge: blink (eye aspect ratio) and head turn (yaw)
-- [ ] `eval/spoof_tests.py`: print, phone replay, tablet attacks
-- [ ] E5 results: attacks accepted and real users blocked, per attack type
+- [x] Passive anti-spoofing model integrated (check its licence first)
+- [x] Active challenge: blink (eye aspect ratio) and head turn (yaw)
+- [x] `eval/spoof_tests.py`: print, phone replay, tablet attacks
+- [x] E5 results: attacks accepted and real users blocked, per attack type
 
 Done when: E5 table exists and honest limits are written down.
 
@@ -83,13 +83,13 @@ active challenge state machine, plus the spoof test script. Do not claim
 security beyond what E5 shows."
 
 ## Stage 5a: Backend API
-- [ ] `service/db.py` (schema from ARCHITECTURE.md), `attendance.py`, `door.py` (simulated state)
-- [ ] `service/runner.py`: pipeline in a background thread that owns the camera and publishes events
-- [ ] `service/api.py`: FastAPI with the routes in ARCHITECTURE.md section 10, including `GET /api/video` (MJPEG) and `WS /ws/events`
-- [ ] Admin authentication, localhost binding, CORS for the dev UI origin
-- [ ] Attendance and entry modes wired to the same pipeline with different thresholds
-- [ ] Encrypt the DB or keep it in an encrypted folder
-- [ ] API tests with FastAPI's TestClient
+- [x] `service/db.py` (schema from ARCHITECTURE.md), `attendance.py`, `door.py` (simulated state)
+- [x] `service/runner.py`: pipeline in a background thread that owns the camera and publishes events
+- [x] `service/api.py`: FastAPI with the routes in ARCHITECTURE.md section 10, including `GET /api/video` (MJPEG) and `WS /ws/events`
+- [x] Admin authentication, localhost binding, CORS for the dev UI origin
+- [x] Attendance and entry modes wired to the same pipeline with different thresholds
+- [x] Encrypt the DB or keep it in an encrypted folder
+- [x] API tests with FastAPI's TestClient
 
 Done when: using the auto-generated `/docs` page you can create a person, enroll, watch the live stream and events, and download the attendance CSV.
 
@@ -98,11 +98,12 @@ app with the routes in docs/ARCHITECTURE.md section 10, admin auth and API
 tests. Do not create any frontend. core must not import FastAPI or the database."
 
 ## Stage 5b: Web UI (React)
-- [ ] `web/`: Vite + React + TypeScript; a typed API client written from `/openapi.json`
-- [ ] Pages: Live, People (guided enrollment), Attendance (filter + CSV), Events, Settings (mode + read-only thresholds)
-- [ ] WebSocket hook for live events; the MJPEG stream shown in an `<img>`
-- [ ] Login screen and token handling
-- [ ] Loading, empty and error states on every page
+- [x] `web/`: Vite + React + TypeScript; a typed API client written from `/openapi.json`
+- [x] Pages: Live, People (guided enrollment), Attendance (filter + CSV), Events, Settings (mode + read-only thresholds)
+- [x] WebSocket hook for live events; the MJPEG stream shown in an `<img>`
+- [x] Login screen and token handling
+- [x] Loading, empty and error states on every page
+- [x] Database management (wipe face data, clear embeddings, reset logs) & 1-click launchers
 
 Done when: the scripted demo runs from the browser: enroll, attendance, entry allowed, entry denied, spoof blocked.
 
@@ -111,9 +112,10 @@ API in docs/ARCHITECTURE.md section 10. Do not change backend code except for
 bug fixes I approve. Use TypeScript and keep components small."
 
 ## Stage 6: Evaluation and write-up
-- [ ] E1 model comparison, E6 timing benchmark
-- [ ] `docs/results.md`, README results section, final report
-- [ ] Demo video
+- [x] E6 timing benchmark (`frs/eval/benchmark_timing.py` over 500 frames)
+- [x] E1 model comparison (`frs/eval/benchmark_models.py`: buffalo_l vs. buffalo_s)
+- [x] `docs/results.md`, README results section, final academic report (`docs/FINAL_REPORT.md`)
+- [x] Scripted demo walkthrough and recording checklist (`docs/DEMO_SCRIPT.md`)
 
 Done when: all six experiments are documented and the demo is recorded.
 

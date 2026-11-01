@@ -69,3 +69,4 @@ def test_token_expiration():
     # Wait for expiry
     time.sleep(1.1)
     assert mgr.verify_token(tok) is False
+

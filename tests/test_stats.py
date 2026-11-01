@@ -83,3 +83,4 @@ def test_bootstrap_ci():
 
     with pytest.raises(ValueError):
         bootstrap_ci([])
+
