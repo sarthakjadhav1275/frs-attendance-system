@@ -433,3 +433,23 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
      - Database reset endpoint (`POST /api/database/reset`) enforces explicit confirmation payload `{"confirmation": "WIPE_ALL"}`.
   6. **Audit Log Privacy**:
      - Automated tests in `tests/test_api_security.py` assert that passwords, secret tokens, and raw biometric embedding vectors are never outputted to application logs.
+
+
+---
+
+## Hardening: T8 Comprehensive Honest Project Report Rewrite
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Modules**: `docs/PROJECT_REPORT.md`, `docs/overall_project_report.old.md`
+- **Status & Results**:
+  1. **Archive Old Report**:
+     - Retained previous report as `docs/overall_project_report.old.md`.
+  2. **Replacement of Ungrounded and Overclaiming Terminology**:
+     - Replaced "production-grade" and "high-security" with "prototype" and "stricter threshold".
+     - Replaced "Zero Cloud Dependence" and "Air-Gapped Offline Execution" with "Runs locally and makes no external network requests" and "Local-only execution (binds to 127.0.0.1)".
+     - Replaced EN 13637 compliance claims with the explicit exit-safety principle (simulated entry is fail-secure; physical exit never depends on software).
+     - Replaced GDPR claims with deletion on request in the spirit of India's DPDP Act.
+     - Documented template-inversion risks: embeddings are sensitive biometric templates from which approximate faces can be reconstructed, protected via OS-level disk encryption and access permissions.
+  3. **Strict Evidence Grounding**:
+     - Spec vs. Measured requirements verification table honestly detailing Met, Not met, and Not measured.
+     - Claims Register Appendix mapping every quantitative latency, frame rate, hash, and parameter to raw artifacts in `results/bench/20261101_164308/` and `results/env.json`.
