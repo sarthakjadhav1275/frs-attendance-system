@@ -40,3 +40,7 @@ Thumbs.db
 # smoke-test outputs
 data/*.detected.jpg
 *.log
+
+# Node
+node_modules/
+sqlite-dll-*/

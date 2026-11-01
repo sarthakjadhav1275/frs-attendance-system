@@ -130,6 +130,7 @@ def main() -> int:
     parser.add_argument("--k", type=int, default=3)
     parser.add_argument("--n", type=int, default=5)
     parser.add_argument("--tau", type=float, default=0.35)
+    parser.add_argument("--out", default="results/ablation_voting.csv", help="Output CSV")
     args = parser.parse_args()
 
     scores_path = Path(args.scores)
@@ -141,6 +142,15 @@ def main() -> int:
     res = compute_voting_comparison(person_scores, tau=args.tau, k=args.k, n=args.n)
     print(f"[ablate_voting] Single-frame: FRR={res['single_frame']['frr_formatted']}")
     print(f"[ablate_voting] Voting ({args.k}-of-{args.n}): FRR={res['voting']['frr_formatted']}")
+
+    out_path = Path(args.out)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", newline="", encoding="utf-8") as fh:
+        writer = csv.writer(fh)
+        writer.writerow(["setting", "k", "n", "tau", "FRR", "FAR"])
+        writer.writerow(["single_frame", 1, 1, f"{args.tau:.4f}", f"{res['single_frame']['frr']:.4f}", f"{res['single_frame']['far']:.4f}"])
+        writer.writerow([f"voting_k{args.k}_n{args.n}", args.k, args.n, f"{args.tau:.4f}", f"{res['voting']['frr']:.4f}", f"{res['voting']['far']:.4f}"])
+
     return 0
 
 

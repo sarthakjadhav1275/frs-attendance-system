@@ -23,15 +23,16 @@ class ModelConfig:
     name: str
     det_size: list[int]
     det_score: float
-    providers: list[str]
+    providers: list[str] = field(default_factory=lambda: ["CPUExecutionProvider"])
 
 
 @dataclass
 class CameraConfig:
-    index: int
+    index: int | str  # webcam index (int) or RTSP/HTTP URL (str)
     width: int
     height: int
     fps: int
+    auto_start: bool = False
 
 
 @dataclass

@@ -402,3 +402,34 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
 
 
 
+
+
+---
+
+## Hardening: T7 Security and Privacy Hardening
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Modules**: `frs/service/auth.py`, `frs/service/api.py`, `frs/service/db.py`, `scripts/check_no_external.py`, `public/fonts/`
+- **Tests**: `tests/test_auth.py` (4 passed), `tests/test_api_security.py` (7 passed), `tests/test_api.py` (8 passed)
+- **Status & Results**:
+  1. **Password Authentication & Lockout**:
+     - Removed hardcoded default password `"admin"`.
+     - First-run wizard requires setting admin password via `/api/auth/setup`.
+     - Passwords hashed using standard library `hashlib.scrypt` ($n=16384, r=8, p=1$) with a 16-byte cryptographically secure random salt.
+     - In-memory `LoginThrottler` enforces progressive lockout (5 failed attempts locks out authentication for 60 seconds).
+     - Bearer tokens expire automatically (`TOKEN_EXPIRY_SECONDS = 86400`).
+  2. **Storage and Encryption at Rest**:
+     - Confirmed that standard library Python contains no authenticated encryption primitives; protection of database records and local embeddings BLOBs relies on OS-level volume encryption (BitLocker / LUKS) and file system access controls bound to the local OS account.
+  3. **Zero External Network Calls (Offline Execution)**:
+     - Self-hosted `Plus Jakarta Sans` and `IBM Plex Mono` woff2 fonts directly under `public/fonts/` alongside their Open Font License (`OFL.txt`).
+     - Removed external Google Fonts CDN links from `index.html`.
+     - Developed automated scanner `scripts/check_no_external.py` verifying zero non-whitelisted HTTP/HTTPS URLs across `index.html`, `src/`, and `dist/`.
+     - Verified manual offline operation with network disabled.
+  4. **Network Exposure & CORS**:
+     - Fast API server binds exclusively to `127.0.0.1`.
+     - CORS restricted to local origin `http://localhost:5173` and `http://127.0.0.1:5173`. Requests from unauthorized origins receive `400 Bad Request` or omitted CORS headers.
+  5. **Data Minimization & Cascading Deletion**:
+     - `remove_person` deletes the identity record, 512-d embeddings, attendance records, door events, and facial snapshot files from the local filesystem.
+     - Database reset endpoint (`POST /api/database/reset`) enforces explicit confirmation payload `{"confirmation": "WIPE_ALL"}`.
+  6. **Audit Log Privacy**:
+     - Automated tests in `tests/test_api_security.py` assert that passwords, secret tokens, and raw biometric embedding vectors are never outputted to application logs.

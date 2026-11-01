@@ -1,0 +1,585 @@
+import React, { useState, useEffect } from "react";
+import { api, PersonItem, EnrollResult } from "../api/client";
+import {
+  Users,
+  UserPlus,
+  Camera,
+  Upload,
+  Trash2,
+  CheckCircle2,
+  AlertCircle,
+  X,
+  Sparkles,
+  Loader2,
+  ShieldCheck,
+  RefreshCw,
+  Image as ImageIcon
+} from "lucide-react";
+
+export default function People() {
+  const [people, setPeople] = useState<PersonItem[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  // New person modal state
+  const [showCreateModal, setShowCreateModal] = useState(false);
+  const [newPerson, setNewPerson] = useState({ id: "", name: "", role: "Staff" });
+  const [createSubmitting, setCreateSubmitting] = useState(false);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  // Face enrollment modal state
+  const [enrollPerson, setEnrollPerson] = useState<PersonItem | null>(null);
+  const [enrollMethod, setEnrollMethod] = useState<"camera" | "upload">("camera");
+  const [snapping, setSnapping] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [enrollMessage, setEnrollMessage] = useState<{ text: string; type: "success" | "error" | "info" } | null>(null);
+  const [capturedCount, setCapturedCount] = useState<number>(0);
+  const targetCount = 5;
+
+  const loadPeople = async () => {
+    try {
+      setLoading(true);
+      const res = await api.listPeople();
+      setPeople(res.people);
+    } catch {
+      /* ignore */
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadPeople();
+  }, []);
+
+  const handleCreatePerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPerson.id.trim() || !newPerson.name.trim()) return;
+    setCreateSubmitting(true);
+    setCreateError(null);
+    try {
+      await api.addPerson({
+        id: newPerson.id.trim().toLowerCase().replace(/\s+/g, "_"),
+        name: newPerson.name.trim(),
+        role: newPerson.role.trim(),
+      });
+      const createdId = newPerson.id.trim().toLowerCase().replace(/\s+/g, "_");
+      const createdName = newPerson.name.trim();
+      const createdRole = newPerson.role.trim();
+
+      setShowCreateModal(false);
+      setNewPerson({ id: "", name: "", role: "Staff" });
+      await loadPeople();
+
+      // Immediately offer to enroll face for this new person
+      openEnrollment({
+        id: createdId,
+        name: createdName,
+        role: createdRole,
+        embedding_count: 0
+      });
+    } catch (err: any) {
+      setCreateError(err.response?.data?.detail || "Failed to add person. ID may already exist.");
+    } finally {
+      setCreateSubmitting(false);
+    }
+  };
+
+  const handleDelete = async (id: string, name: string) => {
+    if (!window.confirm(`Are you sure you want to remove "${name}" and all their face embeddings?`)) {
+      return;
+    }
+    try {
+      await api.removePerson(id);
+      loadPeople();
+    } catch {
+      alert("Failed to remove person.");
+    }
+  };
+
+  const openEnrollment = (p: PersonItem) => {
+    setEnrollPerson(p);
+    setCapturedCount(p.embedding_count || 0);
+    setEnrollMessage({
+      text: p.embedding_count && p.embedding_count >= targetCount
+        ? `Person is fully enrolled (${p.embedding_count} captures). You can add more captures if needed.`
+        : "Capture 5 headshots from different angles (straight, slight left, slight right).",
+      type: "info"
+    });
+  };
+
+  const handleSnap = async () => {
+    if (!enrollPerson) return;
+    setSnapping(true);
+    setEnrollMessage(null);
+    try {
+      const res: EnrollResult = await api.enrollSnap(enrollPerson.id);
+      setCapturedCount(res.captured);
+      if (res.captured >= targetCount) {
+        setEnrollMessage({
+          text: `Enrollment complete: ${res.captured} captures registered for ${enrollPerson.name}.`,
+          type: "success"
+        });
+      } else {
+        const remaining = targetCount - res.captured;
+        setEnrollMessage({
+          text: `Capture saved (${res.captured}/${targetCount}). Need ${remaining} more. Slightly shift head angle.`,
+          type: "success"
+        });
+      }
+      loadPeople();
+    } catch (err: any) {
+      setEnrollMessage({
+        text: err.response?.data?.detail || "Could not detect face or quality failed. Look directly into camera.",
+        type: "error"
+      });
+    } finally {
+      setSnapping(false);
+    }
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!enrollPerson || !e.target.files || e.target.files.length === 0) return;
+    const files = Array.from(e.target.files);
+    setUploading(true);
+    setEnrollMessage({ text: `Processing ${files.length} photo(s)...`, type: "info" });
+
+    let successCount = 0;
+    let latestCaptured = capturedCount;
+
+    for (const file of files) {
+      try {
+        const res = await api.enrollUpload(enrollPerson.id, file);
+        latestCaptured = res.captured;
+        successCount++;
+      } catch (err: any) {
+        setEnrollMessage({
+          text: `Error processing ${file.name}: ${err.response?.data?.detail || "No face detected"}`,
+          type: "error"
+        });
+      }
+    }
+
+    setCapturedCount(latestCaptured);
+    setUploading(false);
+    loadPeople();
+
+    if (successCount > 0) {
+      setEnrollMessage({
+        text: `Processed ${successCount} photo(s). Embeddings now: ${latestCaptured}/${targetCount}.`,
+        type: latestCaptured >= targetCount ? "success" : "info"
+      });
+    }
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-[#1d2230]">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-lg font-semibold tracking-tight text-[#f3f4f8]">
+              People & Biometric Directory
+            </h1>
+            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#181b24] border border-[#2a3144] text-[#9aa3b8]">
+              {people.length} registered
+            </span>
+          </div>
+          <p className="text-xs text-[#9aa3b8] mt-0.5">
+            Manage identity profiles and calibrate ArcFace 512-d biometric embeddings via live camera or upload.
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowCreateModal(true)}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
+        >
+          <UserPlus className="w-3.5 h-3.5" />
+          <span>Register Member</span>
+        </button>
+      </div>
+
+      {/* People Table */}
+      <div className="bg-[#12141c] border border-[#1d2230] rounded-xl overflow-hidden shadow-xs">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[11px] font-medium uppercase tracking-wider text-[#9aa3b8]">
+                <th className="py-2.5 px-4">Member</th>
+                <th className="py-2.5 px-4">Identifier (ID)</th>
+                <th className="py-2.5 px-4">Role</th>
+                <th className="py-2.5 px-4">Biometric Status</th>
+                <th className="py-2.5 px-4 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1d2230]">
+              {loading ? (
+                <tr>
+                  <td colSpan={5} className="py-12 text-center text-[#5c657a]">
+                    <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#5c657a]" />
+                    <p className="text-xs font-mono">Loading people records...</p>
+                  </td>
+                </tr>
+              ) : people.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="py-14 text-center">
+                    <Users className="w-8 h-8 text-[#5c657a] mx-auto mb-2.5 opacity-60" />
+                    <h3 className="text-xs font-semibold text-[#f3f4f8]">No members registered yet</h3>
+                    <p className="text-[11px] text-[#5c657a] mt-1 max-w-sm mx-auto">
+                      Click "Register Member" above to create an identity and capture ArcFace reference samples.
+                    </p>
+                  </td>
+                </tr>
+              ) : (
+                people.map((p) => {
+                  const count = p.embedding_count || 0;
+                  const isFullyEnrolled = count >= targetCount;
+                  return (
+                    <tr key={p.id} className="hover:bg-[#181b24] transition-colors">
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-3">
+                          <div className="w-7 h-7 rounded-lg bg-[#181b24] text-[#f3f4f8] flex items-center justify-center font-bold text-xs border border-[#2a3144]">
+                            {p.name.charAt(0).toUpperCase()}
+                          </div>
+                          <div>
+                            <div className="font-medium text-[#f3f4f8]">{p.name}</div>
+                            <div className="text-[10px] text-[#5c657a]">Enrolled identity</div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono text-xs text-[#9aa3b8]">
+                        {p.id}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-mono bg-[#181b24] text-[#9aa3b8] border border-[#2a3144]">
+                          {p.role || "Staff"}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4">
+                        {isFullyEnrolled ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
+                            <CheckCircle2 className="w-3 h-3" />
+                            ENROLLED ({count}/{targetCount})
+                          </span>
+                        ) : count > 0 ? (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
+                            <AlertCircle className="w-3 h-3" />
+                            PARTIAL ({count}/{targetCount})
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#181b24] text-[#5c657a] border border-[#2a3144]">
+                            NEEDS CAPTURE
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            onClick={() => openEnrollment(p)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono font-medium bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
+                          >
+                            <Camera className="w-3 h-3 text-[#9aa3b8]" />
+                            <span>{count >= targetCount ? "Manage" : "Enroll"}</span>
+                          </button>
+                          <button
+                            onClick={() => handleDelete(p.id, p.name)}
+                            className="p-1 rounded text-[#5c657a] hover:text-[#ff3b5c] hover:bg-[#ff3b5c]/10 transition-colors cursor-pointer"
+                            title="Delete person"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* MODAL 1: Create Person */}
+      {showCreateModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
+          <div className="bg-[#12141c] border border-[#2a3144] rounded-xl w-full max-w-md p-5 shadow-2xl relative">
+            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
+              <div className="flex items-center gap-2">
+                <UserPlus className="w-4 h-4 text-[#f3f4f8]" />
+                <h3 className="text-sm font-semibold text-[#f3f4f8]">Register New Member</h3>
+              </div>
+              <button
+                onClick={() => setShowCreateModal(false)}
+                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleCreatePerson} className="mt-4 space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
+                  Full Name
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newPerson.name}
+                  onChange={(e) => {
+                    const name = e.target.value;
+                    setNewPerson({
+                      ...newPerson,
+                      name,
+                      id: newPerson.id || name.toLowerCase().replace(/[^a-z0-9]/g, "_")
+                    });
+                  }}
+                  placeholder="e.g. Sarthak Sharma"
+                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
+                  Unique ID / Identifier
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={newPerson.id}
+                  onChange={(e) => setNewPerson({ ...newPerson, id: e.target.value })}
+                  placeholder="e.g. sarthak_01"
+                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs font-mono text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
+                  Role / Department
+                </label>
+                <input
+                  type="text"
+                  value={newPerson.role}
+                  onChange={(e) => setNewPerson({ ...newPerson, role: e.target.value })}
+                  placeholder="e.g. Engineering Lead, Student, Visitor"
+                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
+                />
+              </div>
+
+              {createError && (
+                <div className="p-2.5 rounded-lg bg-[#ff3b5c]/10 border border-[#ff3b5c]/30 text-xs font-mono text-[#ff3b5c]">
+                  {createError}
+                </div>
+              )}
+
+              <div className="pt-2 flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCreateModal(false)}
+                  className="px-3.5 py-1.5 border border-[#2a3144] rounded-lg text-xs font-mono font-medium text-[#9aa3b8] hover:bg-[#181b24] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={createSubmitting}
+                  className="px-3.5 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  {createSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+                  <span>Save & Continue</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 2: Interactive Face Enrollment */}
+      {enrollPerson && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4">
+          <div className="bg-[#12141c] border border-[#2a3144] rounded-xl w-full max-w-xl p-5 shadow-2xl relative flex flex-col max-h-[92vh] overflow-y-auto">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
+              <div>
+                <div className="flex items-center gap-2">
+                  <Camera className="w-4 h-4 text-[#00e599]" />
+                  <h3 className="text-sm font-semibold text-[#f3f4f8]">
+                    Biometric Enrollment: {enrollPerson.name}
+                  </h3>
+                </div>
+                <p className="text-[11px] text-[#5c657a] font-mono mt-0.5">ID: {enrollPerson.id}</p>
+              </div>
+              <button
+                onClick={() => setEnrollPerson(null)}
+                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Tabs: Camera vs Photo Upload */}
+            <div className="mt-4 flex bg-[#090a0f] p-1 rounded-lg border border-[#1d2230] text-xs font-mono">
+              <button
+                onClick={() => setEnrollMethod("camera")}
+                className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  enrollMethod === "camera"
+                    ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
+                    : "text-[#5c657a] hover:text-[#f3f4f8]"
+                }`}
+              >
+                <Camera className="w-3.5 h-3.5" />
+                <span>Live Camera Snap</span>
+              </button>
+              <button
+                onClick={() => setEnrollMethod("upload")}
+                className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-2 transition-all cursor-pointer ${
+                  enrollMethod === "upload"
+                    ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
+                    : "text-[#5c657a] hover:text-[#f3f4f8]"
+                }`}
+              >
+                <Upload className="w-3.5 h-3.5" />
+                <span>File Upload</span>
+              </button>
+            </div>
+
+            {/* Progress Bar */}
+            <div className="mt-3.5 bg-[#090a0f] border border-[#1d2230] rounded-lg p-3">
+              <div className="flex items-center justify-between text-xs mb-1.5">
+                <span className="text-[#9aa3b8] font-mono">Registered Samples</span>
+                <span className={`font-mono text-xs font-semibold tabular-nums ${capturedCount >= targetCount ? "text-[#00e599]" : "text-[#f3f4f8]"}`}>
+                  {capturedCount} / {targetCount} {capturedCount >= targetCount ? "✓ Enrolled" : ""}
+                </span>
+              </div>
+              <div className="w-full bg-[#181b24] rounded-full h-1.5 overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-300 ${
+                    capturedCount >= targetCount ? "bg-[#00e599]" : "bg-[#f3f4f8]"
+                  }`}
+                  style={{ width: `${Math.min(100, (capturedCount / targetCount) * 100)}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Method A: Live Camera Snap */}
+            {enrollMethod === "camera" && (
+              <div className="mt-3.5 space-y-3">
+                <div className="relative rounded-xl overflow-hidden bg-black aspect-[4/3] flex items-center justify-center border border-[#1d2230]">
+                  <img
+                    src={api.getVideoUrl()}
+                    alt="Live Enrollment Stream"
+                    className="w-full h-full object-contain"
+                  />
+                  {/* Subtle hairline guide */}
+                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+                    <div className="w-44 h-56 border border-dashed border-white/40 rounded-[50%]"></div>
+                  </div>
+                  <div className="absolute bottom-2.5 inset-x-0 text-center">
+                    <span className="bg-[#090a0f]/80 backdrop-blur-xs text-[#9aa3b8] text-[11px] font-mono px-2.5 py-0.5 rounded-full border border-[#1d2230]">
+                      Align face within oval guide
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  onClick={handleSnap}
+                  disabled={snapping}
+                  className="w-full py-2 bg-[#f3f4f8] hover:bg-white disabled:bg-[#181b24] disabled:text-[#5c657a] text-[#090a0f] rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
+                >
+                  {snapping ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Extracting ArcFace Vector...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Camera className="w-3.5 h-3.5" />
+                      <span>Capture Sample ({capturedCount}/{targetCount})</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+
+            {/* Method B: Upload Headshots */}
+            {enrollMethod === "upload" && (
+              <div className="mt-3.5 space-y-3">
+                <div className="border border-dashed border-[#2a3144] hover:border-[#434b5c] rounded-xl p-6 text-center bg-[#090a0f]/40 transition-colors">
+                  <ImageIcon className="w-8 h-8 text-[#5c657a] mx-auto mb-2 opacity-70" />
+                  <h4 className="text-xs font-semibold text-[#f3f4f8]">Select Headshot Images</h4>
+                  <p className="text-[11px] text-[#5c657a] mt-1 max-w-xs mx-auto">
+                    Select 1 to 5 clear face photos (JPEG, PNG). High resolution with frontal or slight angles works best.
+                  </p>
+
+                  <label className="mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] text-xs font-mono rounded-lg cursor-pointer transition-colors">
+                    <Upload className="w-3.5 h-3.5 text-[#9aa3b8]" />
+                    <span>Choose Images from Computer</span>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/jpeg,image/png,image/webp"
+                      onChange={handleFileUpload}
+                      className="hidden"
+                      disabled={uploading}
+                    />
+                  </label>
+                </div>
+              </div>
+            )}
+
+            {/* Feedback Message */}
+            {enrollMessage && (
+              <div
+                className={`mt-3.5 p-2.5 rounded-lg text-xs font-mono flex items-start gap-2 ${
+                  enrollMessage.type === "success"
+                    ? "bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30"
+                    : enrollMessage.type === "error"
+                    ? "bg-[#ff3b5c]/10 text-[#ff3b5c] border border-[#ff3b5c]/30"
+                    : "bg-[#090a0f] text-[#9aa3b8] border border-[#1d2230]"
+                }`}
+              >
+                {enrollMessage.type === "success" ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00e599] shrink-0 mt-0.5" />
+                ) : enrollMessage.type === "error" ? (
+                  <AlertCircle className="w-3.5 h-3.5 text-[#ff3b5c] shrink-0 mt-0.5" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-[#5c657a] shrink-0 mt-0.5" />
+                )}
+                <div className="flex-1 text-[11px]">{enrollMessage.text}</div>
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="mt-4 pt-3 border-t border-[#1d2230] flex items-center justify-between">
+              {capturedCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    if (window.confirm(`Reset face embeddings for ${enrollPerson.name}? You can capture new face samples immediately.`)) {
+                      try {
+                        await api.clearPersonEmbeddings(enrollPerson.id);
+                        setCapturedCount(0);
+                        setEnrollMessage({ text: "Face embeddings cleared. You can now re-enroll fresh samples.", type: "info" });
+                        loadPeople();
+                      } catch {
+                        setEnrollMessage({ text: "Failed to reset face embeddings.", type: "error" });
+                      }
+                    }
+                  }}
+                  className="text-xs text-[#ff3b5c] hover:text-rose-300 font-mono font-medium flex items-center gap-1 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>Reset Face Data</span>
+                </button>
+              ) : <div />}
+              <button
+                onClick={() => setEnrollPerson(null)}
+                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
+              >
+                Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

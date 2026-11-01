@@ -58,6 +58,10 @@ class Gallery:
             return True
         return False
 
+    def clear(self) -> None:
+        """Clear all embeddings from the gallery."""
+        self._data.clear()
+
     def get(self, person_id: str) -> List[np.ndarray]:
         """Return all embeddings for a person (empty list if unknown)."""
         return self._data.get(person_id, [])

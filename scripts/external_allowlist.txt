@@ -1,0 +1,9 @@
+# External URL Allowlist for scripts/check_no_external.py
+# Format: <url_prefix> # <one-line justification>
+
+http://www.w3.org/2000/svg # W3C SVG namespace identifier in Lucide/React DOM (never fetched)
+http://www.w3.org/1999/xlink # W3C XLink namespace identifier in React DOM (never fetched)
+http://www.w3.org/XML/1998/namespace # W3C XML namespace string in React DOM (never fetched)
+http://www.w3.org/1998/Math/MathML # W3C MathML namespace string in React DOM (never fetched)
+http://www.w3.org/1999/xhtml # W3C XHTML namespace string in React DOM (never fetched)
+https://reactjs.org/docs/error-decoder.html # React production error decoder message URL string (never fetched)
