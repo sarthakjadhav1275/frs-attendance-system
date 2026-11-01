@@ -25,15 +25,47 @@ _ARCFACE_LANDMARKS = np.array(
 )
 
 
+_EMBEDDER_APP: FaceAnalysis | None = None
+
+
 class Embedder:
     """ArcFace embedder via InsightFace FaceAnalysis."""
 
-    def __init__(self) -> None:
-        """Initialize the embedder using the same FaceAnalysis as the detector."""
+    def __init__(
+        self,
+        model_name: str | None = None,
+        providers: list[str] | None = None,
+    ) -> None:
+        """Initialize the embedder using FaceAnalysis."""
+        global _EMBEDDER_APP
         cfg = load_config()
-        self._app = FaceAnalysis(name=cfg.model.name)
-        self._app.prepare(ctx_id=0, det_size=tuple(cfg.model.det_size))
+        effective_name = model_name or cfg.model.name
+        effective_providers = providers or cfg.model.providers
+
+        if model_name is not None or providers is not None:
+            app = FaceAnalysis(
+                name=effective_name,
+                providers=effective_providers,
+                allowed_modules=["detection", "recognition"],
+            )
+            app.prepare(ctx_id=0, det_size=tuple(cfg.model.det_size))
+            self._app = app
+        else:
+            if _EMBEDDER_APP is None:
+                app = FaceAnalysis(
+                    name=effective_name,
+                    providers=effective_providers,
+                    allowed_modules=["detection", "recognition"],
+                )
+                app.prepare(ctx_id=0, det_size=tuple(cfg.model.det_size))
+                _EMBEDDER_APP = app
+            self._app = _EMBEDDER_APP
         self._rec = self._app.models["recognition"]
+
+    @property
+    def app(self) -> FaceAnalysis:
+        """Return the underlying FaceAnalysis instance."""
+        return self._app
 
     def embed(self, frame_bgr: np.ndarray, face) -> np.ndarray:
         """Extract embedding for a single detected face.

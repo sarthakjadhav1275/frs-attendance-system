@@ -34,23 +34,57 @@ class Face:
         self.landmark = self.landmark.astype(np.float32, copy=False)
 
 
+_DETECTOR_APP: FaceAnalysis | None = None
+
+
 class Detector:
     """SCRFD face detector via InsightFace FaceAnalysis."""
 
-    def __init__(self, det_size: tuple[int, int] | None = None, det_score: float | None = None) -> None:
+    def __init__(
+        self,
+        det_size: tuple[int, int] | None = None,
+        det_score: float | None = None,
+        model_name: str | None = None,
+        providers: list[str] | None = None,
+    ) -> None:
         """Initialize the detector.
 
         Args:
             det_size: Inference resolution (w, h). Defaults to config value.
             det_score: Minimum detection score threshold. Defaults to config value.
+            model_name: Model pack name (e.g. 'buffalo_l', 'buffalo_s'). Defaults to config.
+            providers: Execution providers. Defaults to config.
         """
+        global _DETECTOR_APP
         cfg = load_config()
-        self._app = FaceAnalysis(name=cfg.model.name)
-        self._app.prepare(
-            ctx_id=0,
-            det_size=det_size or tuple(cfg.model.det_size),
-        )
+        effective_name = model_name or cfg.model.name
+        effective_providers = providers or cfg.model.providers
+        effective_size = det_size or tuple(cfg.model.det_size)
+
+        if model_name is not None or providers is not None:
+            app = FaceAnalysis(
+                name=effective_name,
+                providers=effective_providers,
+                allowed_modules=["detection"],
+            )
+            app.prepare(ctx_id=0, det_size=effective_size)
+            self._app = app
+        else:
+            if _DETECTOR_APP is None:
+                app = FaceAnalysis(
+                    name=effective_name,
+                    providers=effective_providers,
+                    allowed_modules=["detection"],
+                )
+                app.prepare(ctx_id=0, det_size=effective_size)
+                _DETECTOR_APP = app
+            self._app = _DETECTOR_APP
         self._det_score = det_score if det_score is not None else cfg.model.det_score
+
+    @property
+    def app(self) -> FaceAnalysis:
+        """Return the underlying FaceAnalysis instance."""
+        return self._app
 
     def detect(self, frame_bgr: np.ndarray) -> List[Face]:
         """Detect faces in a BGR image.

@@ -251,3 +251,55 @@ Generated artifacts: `results/e1_model_comparison.csv` and `results/e1_compariso
   - `fmt_rate(k, n)`: Standardised rate formatter with percentage and CI.
   - `bootstrap_ci(x, stat, n_boot, alpha, seed)`: Non-parametric empirical bootstrap confidence interval.
 - **Verification**: Verified boundary conditions ($k=0 \to \text{lo}=0$, $k=n \to \text{hi}=1$), benchmark example assertions, and exception handling for negative counts/non-positive denominators.
+
+
+---
+
+## Hardening: T2 Unified Benchmark Harness (E1 & E6 Unified)
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Module**: `frs/eval/bench.py`
+- **Tests**: `tests/test_bench.py`
+- **Benchmark Video Clip**:
+  - Path: `data/eval_clip.mp4`
+  - Dimensions: 640x480, 30 FPS, 520 frames
+  - SHA-256 Checksum: `14f285d5bf363a7a29359d9c4fa2f8691c2da01e7e8cd68703f430852d2554b8`
+- **Execution Provider Status**:
+  - `CUDAExecutionProvider` available in `onnxruntime.get_available_providers()`: True
+  - Operational CUDA session initialization: False (`LoadLibrary failed with error 126 when trying to load onnxruntime_providers_cuda.dll` due to missing CUDA/cuDNN DLLs on Windows)
+  - Active Provider Verified via `session.get_providers()`: `CPUExecutionProvider` (no silent claims; explicitly documented)
+- **Benchmark Parameters**:
+  - Warmup frames discarded: 20
+  - Evaluated frames: 500
+  - `embed_every_n_frames`: 1
+  - Gallery size during decision latency trials: 50 enrolled identities
+  - Decision latency trials: $n = 30$ per mode
+
+### Unified Benchmark Results Table
+Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.json`.
+
+| Model Pack | Provider | Detect Mean (P95) ms | Embed Mean (P95) ms | Total Mean (P95) ms | Throughput (FPS) | Attend Decision Mean (P95) ms | Entry Decision Mean (P95) ms |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **buffalo_l** | CPU | 129.20 (151.86) | 73.93 (90.78) | 216.70 (258.67) | 4.65 | 7385.42 (9205.26) | 7057.32 (8440.20) |
+| **buffalo_s** | CPU | 31.34 (46.01) | 28.44 (41.12) | 74.53 (104.92) | 13.85 | 2134.30 (2458.53) | 2118.51 (2584.96) |
+
+### Stage Breakdown (Mean ms)
+| Stage | buffalo_l (CPU) | buffalo_s (CPU) |
+| :--- | :---: | :---: |
+| Detect (SCRFD) | 129.20 ms | 31.34 ms |
+| Track (IoU) | 0.03 ms | 0.03 ms |
+| Quality Gate | 5.78 ms | 6.66 ms |
+| Liveness Engine | 6.44 ms | 7.16 ms |
+| Embed (ArcFace / MobileFaceNet) | 73.93 ms | 28.44 ms |
+| Match (50 identities) | 0.65 ms | 0.88 ms |
+| Decision Logic | 0.65 ms | 0.01 ms |
+| **Total Pipeline per Frame** | **216.70 ms** | **74.53 ms** |
+| **FPS Throughput** | **4.65 FPS** | **13.85 FPS** |
+
+- **Artifacts Saved**:
+  - `results/bench/20261101_164308/benchmark_table.csv`
+  - `results/bench/20261101_164308/summary.json`
+  - `results/bench/20261101_164308/env.json`
+  - `results/bench/20261101_164308/benchmark_plot.png`
+- **Reproduction Command**: `python -m frs.eval.bench --frames 500 --warmup 20`
+
