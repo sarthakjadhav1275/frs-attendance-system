@@ -303,3 +303,25 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
   - `results/bench/20261101_164308/benchmark_plot.png`
 - **Reproduction Command**: `python -m frs.eval.bench --frames 500 --warmup 20`
 
+
+---
+
+## Hardening: T3 Calibration and Identification Evaluation Status
+- **Date**: 2026-11-01
+- **Branch**: `fixes-and-hardening`
+- **Modules**: `frs/eval/scores.py`, `frs/eval/roc.py`, `frs/eval/ident_eval.py`
+- **Tests**: `tests/test_roc.py`, `tests/test_ident_eval.py` (6 passed)
+- **Data Check**:
+  - `data/eval/metadata.csv` check: Not found.
+  - Total local images: 1 (`data/sample_selfie.jpg`).
+  - Total identities: 1.
+  - Multi-session identities: 0.
+- **Formal Status**: **T3 blocked on data: need evaluation dataset with known identity and session IDs. Existing data has only 1 image / 1 person (`data/sample_selfie.jpg`).**
+- **Action Taken**:
+  - Evaluation infrastructure implemented per specification:
+    - Pair-level genuine/impostor scoring split by same-session vs cross-session (`frs/eval/scores.py`).
+    - Verification metrics: d-prime formula $(mu_g - mu_i) / \sqrt{(sd_g^2 + sd_i^2) / 2}$, bootstrap 95% CI, ROC/DET curves, and EER (`frs/eval/roc.py`).
+    - Open-set identification evaluation across gallery sizes $N \in [10, 20, 30, 50]$ with FNIR, FPIR vs N sweep and safe proposal generator to `proposed_thresholds.yaml` (`frs/eval/ident_eval.py`).
+  - Strict compliance with Ground Rule 1: No synthetic or fake volunteer scores invented to draw unverified curves. Thresholds in `config.yaml` remain default prototype baselines ($\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \text{margin}_\delta=0.05$).
+
+
