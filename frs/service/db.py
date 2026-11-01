@@ -206,6 +206,7 @@ class Database:
             return None
 
     def remove_person(self, person_id: str) -> bool:
+        """Remove a person and all their associated embeddings from the database."""
         """Remove a person and all their associated embeddings, snapshots, and attendance from the database."""
         with self._connect() as conn:
             cursor = conn.cursor()
@@ -276,6 +277,7 @@ class Database:
                 logger.error(f"Error logging audit: {e}")
                 return False
 
+
     def clear_embeddings(self, person_id: Optional[str] = None) -> int:
         """Clear face embeddings for a specific person or all people."""
         with self._connect() as conn:
@@ -322,4 +324,5 @@ class Database:
 
     def close(self) -> None:
         """Close the database connection."""
+        pass  # SQLite connections are closed automatically when the context is exited
         pass
