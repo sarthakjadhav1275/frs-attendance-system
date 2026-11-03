@@ -11,6 +11,8 @@ OUTPUT_ZIP_LOCAL = PROJECT_ROOT / "FRS_Project_Setup.zip"
 
 EXCLUDE_DIRS = {
     ".venv",
+    "venv",
+    "env",
     "node_modules",
     ".git",
     ".playwright-mcp",
@@ -18,6 +20,7 @@ EXCLUDE_DIRS = {
     "__pycache__",
     ".gemini",
     ".claude",
+    ".agents",
     "graphify-out",
 }
 
@@ -26,7 +29,8 @@ EXCLUDE_FILES = {
     "configyaml.txt",
     "test_connection.js",
     "FRS_Project_Setup.zip",
-    "make_zip.py",
+    "settings-database-controls.png",
+    "skills-lock.json",
 }
 
 EXCLUDE_EXTENSIONS = {
@@ -35,6 +39,9 @@ EXCLUDE_EXTENSIONS = {
     ".pyd",
     ".log",
     ".tmp",
+    ".zip",
+    ".db-wal",
+    ".db-shm",
 }
 
 
