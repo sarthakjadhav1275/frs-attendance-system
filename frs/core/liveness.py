@@ -165,6 +165,16 @@ class LivenessEngine:
         """Forget per-track state (call when a track is removed)."""
         self._track_state.pop(track_id, None)
 
+    def cleanup(self, active_track_ids: list[int]) -> None:
+        """Remove state for tracks that are no longer active to prevent memory leaks."""
+        to_remove = [tid for tid in list(self._track_state.keys()) if tid not in active_track_ids]
+        for tid in to_remove:
+            self._track_state.pop(tid, None)
+
+    def reset(self) -> None:
+        """Clear all per-track liveness state."""
+        self._track_state.clear()
+
     def is_live(self, result: LivenessResult) -> bool:
         """True iff the face is accepted as live.
 

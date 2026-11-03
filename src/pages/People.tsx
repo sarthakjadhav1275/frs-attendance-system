@@ -13,6 +13,7 @@ import {
   Loader2,
   ShieldCheck,
   RefreshCw,
+  Power,
   Image as ImageIcon
 } from "lucide-react";
 
@@ -33,7 +34,29 @@ export default function People() {
   const [uploading, setUploading] = useState(false);
   const [enrollMessage, setEnrollMessage] = useState<{ text: string; type: "success" | "error" | "info" } | null>(null);
   const [capturedCount, setCapturedCount] = useState<number>(0);
+  const [modalCameraActive, setModalCameraActive] = useState<boolean>(false);
+  const [cameraDevices, setCameraDevices] = useState<Array<{ index: number | string; label: string }>>([]);
+  const [selectedCamera, setSelectedCamera] = useState<number | string>(0);
+  const [streamKey, setStreamKey] = useState<number>(Date.now());
   const targetCount = 5;
+
+  // Biometric Audit modal state
+  const [showAuditModal, setShowAuditModal] = useState(false);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditData, setAuditData] = useState<any>(null);
+
+  const loadAuditData = async () => {
+    try {
+      setAuditLoading(true);
+      const res = await api.getEmbeddingAudit();
+      setAuditData(res);
+      setShowAuditModal(true);
+    } catch (err) {
+      console.error("Failed to load audit data:", err);
+    } finally {
+      setAuditLoading(false);
+    }
+  };
 
   const loadPeople = async () => {
     try {
@@ -96,7 +119,7 @@ export default function People() {
     }
   };
 
-  const openEnrollment = (p: PersonItem) => {
+  const openEnrollment = async (p: PersonItem) => {
     setEnrollPerson(p);
     setCapturedCount(p.embedding_count || 0);
     setEnrollMessage({
@@ -105,6 +128,48 @@ export default function People() {
         : "Capture 5 headshots from different angles (straight, slight left, slight right).",
       type: "info"
     });
+    try {
+      const status = await api.getCameraStatus();
+      if (!status.active) {
+        const toggleRes = await api.toggleCamera(true);
+        setModalCameraActive(toggleRes.active);
+      } else {
+        setModalCameraActive(true);
+      }
+
+      const camRes = await api.getCameraDevices();
+      if (camRes.devices && camRes.devices.length > 0) {
+        setCameraDevices(camRes.devices);
+      }
+      if (camRes.current_index !== undefined) {
+        setSelectedCamera(camRes.current_index);
+      }
+
+      setStreamKey(Date.now());
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSwitchCamera = async (newIdx: number | string) => {
+    try {
+      const res = await api.switchCamera(newIdx);
+      setSelectedCamera(res.index);
+      setModalCameraActive(res.active);
+      setStreamKey(Date.now());
+    } catch (e) {
+      console.error("Failed to switch camera:", e);
+    }
+  };
+
+  const toggleModalCamera = async () => {
+    try {
+      const res = await api.toggleCamera(!modalCameraActive);
+      setModalCameraActive(res.active);
+      setStreamKey(Date.now());
+    } catch (e) {
+      console.error("Failed to toggle camera:", e);
+    }
   };
 
   const handleSnap = async () => {
@@ -128,8 +193,9 @@ export default function People() {
       }
       loadPeople();
     } catch (err: any) {
+      const detail = err.response?.data?.detail;
       setEnrollMessage({
-        text: err.response?.data?.detail || "Could not detect face or quality failed. Look directly into camera.",
+        text: detail || "Could not detect face or quality failed. Look directly into camera.",
         type: "error"
       });
     } finally {
@@ -189,13 +255,28 @@ export default function People() {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
-        >
-          <UserPlus className="w-3.5 h-3.5" />
-          <span>Register Member</span>
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={loadAuditData}
+            disabled={auditLoading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#181b24] hover:bg-[#202533] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
+          >
+            {auditLoading ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9aa3b8]" />
+            ) : (
+              <Sparkles className="w-3.5 h-3.5 text-[#00e599]" />
+            )}
+            <span>Audit Embeddings</span>
+          </button>
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Register Member</span>
+          </button>
+        </div>
       </div>
 
       {/* People Table */}
@@ -462,9 +543,54 @@ export default function People() {
             {/* Method A: Live Camera Snap */}
             {enrollMethod === "camera" && (
               <div className="mt-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        modalCameraActive ? "bg-[#00e599] animate-pulse" : "bg-[#5c657a]"
+                      }`}
+                    />
+                    <span className="text-[11px] font-mono text-[#9aa3b8]">
+                      {modalCameraActive ? "Clean Camera Preview" : "Camera Standby (Powered off)"}
+                    </span>
+                  </div>
+                  
+                  <div className="flex items-center gap-2">
+                    {/* Enrollment Camera Device Selector */}
+                    {cameraDevices.length > 0 && (
+                      <select
+                        value={selectedCamera}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const num = Number(val);
+                          handleSwitchCamera(isNaN(num) ? val : num);
+                        }}
+                        className="px-2 py-1 bg-[#181b24] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] rounded text-[11px] font-mono focus:outline-none focus:border-[#00e599] cursor-pointer"
+                        title="Switch camera sensor"
+                      >
+                        {cameraDevices.map((dev) => (
+                          <option key={dev.index} value={dev.index}>
+                            {dev.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={toggleModalCamera}
+                      className="px-2.5 py-1 rounded text-[11px] font-mono text-[#f3f4f8] bg-[#181b24] border border-[#2a3144] hover:bg-[#202532] transition-colors cursor-pointer flex items-center gap-1.5"
+                    >
+                      <Power className="w-3 h-3 text-[#9aa3b8]" />
+                      <span>{modalCameraActive ? "Standby" : "Turn On Camera"}</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="relative rounded-xl overflow-hidden bg-black aspect-[4/3] flex items-center justify-center border border-[#1d2230]">
                   <img
-                    src={api.getVideoUrl()}
+                    key={streamKey}
+                    src={`${api.getVideoUrl(true)}&t=${streamKey}`}
                     alt="Live Enrollment Stream"
                     className="w-full h-full object-contain"
                   />
@@ -472,7 +598,7 @@ export default function People() {
                   <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
                     <div className="w-44 h-56 border border-dashed border-white/40 rounded-[50%]"></div>
                   </div>
-                  <div className="absolute bottom-2.5 inset-x-0 text-center">
+                  <div className="absolute bottom-2.5 inset-x-0 text-center pointer-events-none">
                     <span className="bg-[#090a0f]/80 backdrop-blur-xs text-[#9aa3b8] text-[11px] font-mono px-2.5 py-0.5 rounded-full border border-[#1d2230]">
                       Align face within oval guide
                     </span>
@@ -575,6 +701,176 @@ export default function People() {
                 className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
               >
                 Done
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Biometric Embeddings Audit Modal */}
+      {showAuditModal && auditData && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
+          <div className="bg-[#12141c] border border-[#1d2230] rounded-xl max-w-2xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
+              <div className="flex items-center gap-2">
+                <Sparkles className="w-4 h-4 text-[#00e599]" />
+                <h3 className="text-sm font-semibold text-[#f3f4f8]">
+                  Biometric Embeddings & Gallery Audit
+                </h3>
+              </div>
+              <button
+                onClick={() => setShowAuditModal(false)}
+                className="text-[#9aa3b8] hover:text-[#f3f4f8] transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Threshold & Reference Summary */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Enrolled Identities</div>
+                <div className="text-base font-mono font-bold text-[#f3f4f8] mt-0.5">
+                  {auditData.total_with_embeddings} / {auditData.total_identities}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Attendance τ</div>
+                <div className="text-base font-mono font-bold text-[#00e599] mt-0.5">
+                  {Number(auditData.tau_attendance).toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Entry Gate τ</div>
+                <div className="text-base font-mono font-bold text-[#3b82f6] mt-0.5">
+                  {Number(auditData.tau_entry).toFixed(2)}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Top-2 Margin Δ</div>
+                <div className="text-base font-mono font-bold text-[#ffb020] mt-0.5">
+                  {Number(auditData.margin_delta).toFixed(2)}
+                </div>
+              </div>
+            </div>
+
+            {/* Identities Table */}
+            <div className="space-y-2">
+              <div className="text-xs font-semibold text-[#f3f4f8]">Enrolled Identity Profiles</div>
+              <div className="border border-[#1d2230] rounded-lg overflow-hidden">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[10px] font-mono text-[#5c657a] uppercase">
+                      <th className="py-2 px-3">Identity</th>
+                      <th className="py-2 px-3">Vectors</th>
+                      <th className="py-2 px-3">Consistency</th>
+                      <th className="py-2 px-3">Quality</th>
+                      <th className="py-2 px-3 text-right">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1d2230]">
+                    {auditData.people.map((p: any) => (
+                      <tr key={p.id} className="hover:bg-[#181b24] transition-colors">
+                        <td className="py-2.5 px-3">
+                          <span className="font-medium text-[#f3f4f8]">{p.name}</span>
+                          <span className="ml-1.5 text-[10px] font-mono text-[#5c657a]">({p.id})</span>
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[#9aa3b8]">
+                          {p.vector_count}/5
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[#f3f4f8]">
+                          {(Number(p.intra_consistency) * 100).toFixed(1)}%
+                        </td>
+                        <td className="py-2.5 px-3 font-mono text-[#9aa3b8]">
+                          {p.quality_avg}
+                        </td>
+                        <td className="py-2.5 px-3 text-right">
+                          {p.assessment === "EXCELLENT" ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
+                              EXCELLENT
+                            </span>
+                          ) : p.assessment === "GOOD" ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#3b82f6]/10 text-[#3b82f6] border border-[#3b82f6]/30">
+                              GOOD
+                            </span>
+                          ) : p.assessment === "LOW_CONSISTENCY" ? (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
+                              LOW CONSISTENCY
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#181b24] text-[#5c657a] border border-[#2a3144]">
+                              NO VECTORS
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* Cross-Identity Separation Table */}
+            {auditData.cross_similarities && auditData.cross_similarities.length > 0 ? (
+              <div className="space-y-2">
+                <div className="text-xs font-semibold text-[#f3f4f8]">Pairwise Biometric Separation</div>
+                <div className="border border-[#1d2230] rounded-lg overflow-hidden">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[10px] font-mono text-[#5c657a] uppercase">
+                        <th className="py-2 px-3">Identity Pair</th>
+                        <th className="py-2 px-3">Cosine Similarity</th>
+                        <th className="py-2 px-3 text-right">Separation</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#1d2230]">
+                      {auditData.cross_similarities.map((pair: any, idx: number) => (
+                        <tr key={idx} className="hover:bg-[#181b24] transition-colors">
+                          <td className="py-2 px-3 font-medium text-[#f3f4f8]">
+                            {pair.person1_name} vs {pair.person2_name}
+                          </td>
+                          <td className="py-2 px-3 font-mono font-semibold text-[#9aa3b8]">
+                            {Number(pair.similarity).toFixed(4)}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            {pair.status === "SAFE" ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
+                                SAFE (&lt; 0.45)
+                              </span>
+                            ) : pair.status === "WARNING" ? (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
+                                GRAY ZONE (0.45 - 0.55)
+                              </span>
+                            ) : (
+                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ff3b5c]/10 text-[#ff3b5c] border border-[#ff3b5c]/30">
+                                HIGH SIMILARITY (&ge; 0.55)
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 bg-[#181b24] border border-[#2a3144] rounded-lg text-xs space-y-1">
+                <div className="flex items-center gap-1.5 font-medium text-[#ffb020]">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>Single Enrolled Identity Advisory</span>
+                </div>
+                <p className="text-[11px] text-[#9aa3b8]">
+                  Currently, only 1 identity has reference embeddings stored. When only 1 person is enrolled in the gallery, the safety margin check between top-1 and top-2 is not active. Keep Attendance Threshold at <span className="font-mono text-[#00e599] font-semibold">&ge; 0.55</span> in Settings to prevent unregistered visitors from being matched.
+                </p>
+              </div>
+            )}
+
+            <div className="pt-2 flex justify-end">
+              <button
+                onClick={() => setShowAuditModal(false)}
+                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
+              >
+                Close Audit
               </button>
             </div>
           </div>

@@ -98,6 +98,8 @@ class Gallery:
         second_best = -1.0
 
         for person_id, embs in self._data.items():
+            if not embs:
+                continue
             # Stack embeddings: (n, 512) @ (512,) -> (n,) cosine scores
             mat = np.stack(embs, axis=0)  # (n, 512)
             scores = mat @ query  # cosine since both normalized

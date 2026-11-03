@@ -41,19 +41,25 @@ def _estimate_pose(landmark: np.ndarray) -> Tuple[float, float]:
     left_mouth = landmark[3]
     right_mouth = landmark[4]
 
-    # Yaw: based on eye-nose-eye horizontal alignment
     eye_center = (left_eye + right_eye) / 2.0
-    eye_dist = np.linalg.norm(right_eye - left_eye)
+    eye_dist = float(np.linalg.norm(right_eye - left_eye))
+    if eye_dist <= 1e-6:
+        return 0.0, 0.0
+
+    # Yaw: based on eye-nose-eye horizontal alignment
     nose_offset_x = nose[0] - eye_center[0]
     # Normalize by half eye distance; yaw ~ arcsin(offset / (eye_dist/2))
     yaw_rad = np.arcsin(np.clip(nose_offset_x / (eye_dist / 2.0), -1.0, 1.0))
     yaw_deg = float(np.degrees(yaw_rad))
 
-    # Pitch: based on nose to mouth vertical distance vs eye distance
+    # Pitch: based on relative vertical position of the nose between eyes and mouth.
+    # On a neutral frontal face, the nose tip is roughly halfway between the eye line and mouth line.
     mouth_center = (left_mouth + right_mouth) / 2.0
+    eye_to_nose_y = nose[1] - eye_center[1]
     nose_to_mouth_y = mouth_center[1] - nose[1]
-    # Normalize by eye distance
-    pitch_rad = np.arctan2(nose_to_mouth_y, eye_dist)
+    # When head tilts up, eye_to_nose decreases (< 0). When head tilts down, eye_to_nose increases (> 0).
+    pitch_offset = eye_to_nose_y - nose_to_mouth_y
+    pitch_rad = np.arctan2(pitch_offset, eye_dist)
     pitch_deg = float(np.degrees(pitch_rad))
 
     return yaw_deg, pitch_deg
@@ -71,12 +77,17 @@ def _blur_score(frame_bgr: np.ndarray, bbox: np.ndarray) -> float:
     return float(cv2.Laplacian(gray, cv2.CV_64F).var())
 
 
-def assess(frame_bgr: np.ndarray, face: Face) -> QualityReport:
+def assess(
+    frame_bgr: np.ndarray,
+    face: Face,
+    blur_threshold: Optional[float] = None,
+) -> QualityReport:
     """Assess face quality against thresholds from config.
 
     Args:
         frame_bgr: Full frame (H, W, 3) BGR uint8.
         face: Detected face with bbox and landmark.
+        blur_threshold: Optional override for blur_min (e.g. for photo uploads).
 
     Returns:
         QualityReport with pass/fail and metrics.
@@ -118,9 +129,10 @@ def assess(frame_bgr: np.ndarray, face: Face) -> QualityReport:
     else:
         checks.append(True)
 
-    if blur < q.blur_min:
+    min_blur = blur_threshold if blur_threshold is not None else q.blur_min
+    if blur < min_blur:
         checks.append(False)
-        hints.append(f"image blurry (sharpness {blur:.0f} < {q.blur_min})")
+        hints.append(f"image blurry (sharpness {blur:.0f} < {min_blur:.0f})")
     else:
         checks.append(True)
 

@@ -34,6 +34,31 @@ export interface EnrollResult {
   message?: string;
 }
 
+export interface EmbeddingAuditResult {
+  total_identities: number;
+  total_with_embeddings: number;
+  tau_attendance: number;
+  tau_entry: number;
+  margin_delta: number;
+  people: Array<{
+    id: string;
+    name: string;
+    role: string;
+    vector_count: number;
+    intra_consistency: number;
+    quality_avg: number;
+    assessment: "EXCELLENT" | "GOOD" | "LOW_CONSISTENCY" | "NEEDS_CAPTURE";
+  }>;
+  cross_similarities: Array<{
+    person1_id: string;
+    person1_name: string;
+    person2_id: string;
+    person2_name: string;
+    similarity: number;
+    status: "CRITICAL" | "WARNING" | "SAFE";
+  }>;
+}
+
 class ApiClient {
   private client: AxiosInstance;
   private token: string | null = null;
@@ -200,7 +225,7 @@ class ApiClient {
   }
 
   async resetDatabase() {
-    const res = await this.client.post("/database/reset");
+    const res = await this.client.post("/database/reset", { confirmation: "WIPE_ALL" });
     return res.data;
   }
 
@@ -209,13 +234,38 @@ class ApiClient {
     return res.data;
   }
 
+  async getCameraDevices(): Promise<{ current_index: number | string; devices: Array<{ index: number | string; label: string }> }> {
+    const res = await this.client.get("/camera/devices");
+    return res.data;
+  }
+
+  async switchCamera(index: number | string): Promise<{ success: boolean; index: number | string; active: boolean; message: string }> {
+    const res = await this.client.post("/camera/switch", { index });
+    return res.data;
+  }
+
+  async updateThresholds(thresholds: {
+    tau_attendance?: number;
+    tau_entry?: number;
+    margin_delta?: number;
+    passive_threshold?: number;
+  }): Promise<{ success: boolean; message: string; config: any }> {
+    const res = await this.client.post("/config/thresholds", thresholds);
+    return res.data;
+  }
+
+  async getEmbeddingAudit(): Promise<EmbeddingAuditResult> {
+    const res = await this.client.get("/embeddings/audit");
+    return res.data;
+  }
+
   async toggleCamera(active?: boolean): Promise<{ active: boolean; message: string }> {
     const res = await this.client.post("/camera/toggle", active !== undefined ? { active } : {});
     return res.data;
   }
 
-  getVideoUrl(): string {
-    return `${getApiBase()}/video`;
+  getVideoUrl(raw?: boolean): string {
+    return `${getApiBase()}/video${raw ? "?raw=true" : ""}`;
   }
 
   getWsUrl(): string {

@@ -44,3 +44,18 @@ data/*.detected.jpg
 # Node
 node_modules/
 sqlite-dll-*/
+
+# Agent bundles & local editor configs
+.agents/
+.claude/
+skills-lock.json
+
+# MCP / tooling caches
+.playwright-mcp/
+graphify-out/
+*.zip
+settings-database-controls.png
+CONVO*.txt
+configyaml.txt
+test_connection.js
+

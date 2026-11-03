@@ -21,7 +21,31 @@ GALLERY_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 
 def _load_gallery() -> Gallery:
-    return Gallery.load(GALLERY_PATH)
+    # If GALLERY_PATH is monkeypatched in tests to a custom file, respect it
+    if GALLERY_PATH != Path("data/gallery.npz") and GALLERY_PATH.exists():
+        return Gallery.load(GALLERY_PATH)
+
+    # Try loading from database
+    gal = Gallery()
+    try:
+        from frs.service.db import Database
+        db = Database()
+        with db._connect() as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT person_id, vector FROM embedding")
+            rows = cur.fetchall()
+            for r in rows:
+                vec = np.frombuffer(r["vector"], dtype=np.float32)
+                gal.add(r["person_id"], vec)
+    except Exception:
+        pass
+
+    if len(gal.people()) > 0:
+        return gal
+
+    if GALLERY_PATH.exists():
+        return Gallery.load(GALLERY_PATH)
+    return gal
 
 
 def _save_gallery(gal: Gallery) -> None:
@@ -163,7 +187,6 @@ def cmd_identify(args: argparse.Namespace) -> int:
 
         for f in faces:
             x1, y1, x2, y2 = f.bbox.astype(int).tolist()
-            cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 255, 0), 2)
 
             try:
                 e = emb.embed(frame, f)
@@ -176,9 +199,11 @@ def cmd_identify(args: argparse.Namespace) -> int:
                 elif res.person_id:
                     label = f"{res.person_id}? ({res.score:.2f})"
                     color = (0, 255, 255)
+                cv2.rectangle(vis, (x1, y1), (x2, y2), color, 2)
                 cv2.putText(vis, label, (x1, max(0, y1 - 6)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.6, color, 2)
             except Exception as ex:
+                cv2.rectangle(vis, (x1, y1), (x2, y2), (0, 0, 255), 2)
                 cv2.putText(vis, f"err: {ex}", (x1, max(0, y1 - 6)),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 1)
 
@@ -224,6 +249,152 @@ def cmd_set_password(args: argparse.Namespace) -> int:
         return 1
 
 
+def cmd_check_embeddings(args: argparse.Namespace) -> int:
+    """Audit and inspect embeddings in the database/gallery."""
+    from frs.service.db import Database
+    db = Database()
+
+    with db._connect() as conn:
+        cur = conn.cursor()
+        people = cur.execute("SELECT id, name, role FROM person WHERE active = 1").fetchall()
+
+        print("\n=======================================================")
+        print("          BIOMETRIC EMBEDDINGS AUDIT REPORT            ")
+        print("=======================================================")
+        print(f"Total Enrolled Identities in Database: {len(people)}")
+
+        if not people:
+            print("No identities currently enrolled in data/frs.db.")
+            return 0
+
+        centroids: dict[str, np.ndarray] = {}
+        person_info: dict[str, dict] = {}
+
+        for p in people:
+            pid = p["id"]
+            pname = p["name"]
+            role = p["role"] or "Staff"
+            embs = cur.execute(
+                "SELECT id, vector, quality, created_at FROM embedding WHERE person_id = ?",
+                (pid,),
+            ).fetchall()
+
+            print(f"\n--- Identity: '{pname}' (ID: {pid}) | Role: {role} ---")
+            print(f"  Total Reference Vectors: {len(embs)}")
+
+            if not embs:
+                print("  [WARNING] No embedding vectors captured yet!")
+                continue
+
+            vecs = []
+            qualities = []
+            for idx, e in enumerate(embs):
+                v = np.frombuffer(e["vector"], dtype=np.float32)
+                v_norm = float(np.linalg.norm(v))
+                q = float(e["quality"] or 0)
+                vecs.append(v)
+                qualities.append(q)
+                print(f"  Vector #{idx+1} [DB ID {e['id']}]: Dim={v.shape[0]} | L2-Norm={v_norm:.4f} | Sharpness Quality={q:.1f}")
+
+            # Calculate intra-identity consistency
+            if len(vecs) > 1:
+                pairwise = []
+                for i in range(len(vecs)):
+                    for j in range(i + 1, len(vecs)):
+                        pairwise.append(float(np.dot(vecs[i], vecs[j])))
+                avg_intra = float(np.mean(pairwise))
+                min_intra = float(np.min(pairwise))
+                max_intra = float(np.max(pairwise))
+                print(f"  --> Intra-Identity Consistency: {avg_intra*100:.1f}% avg (range: {min_intra*100:.1f}% - {max_intra*100:.1f}%)")
+                if avg_intra >= 0.85:
+                    print("  --> Assessment: EXCELLENT reference quality (consistent face captures).")
+                elif avg_intra >= 0.70:
+                    print("  --> Assessment: GOOD reference quality.")
+                else:
+                    print("  --> [ALERT] LOW consistency (< 70%). Re-enroll under consistent lighting.")
+
+            # Mean centroid for cross-person comparison
+            c = np.mean(vecs, axis=0)
+            c = c / np.linalg.norm(c)
+            centroids[pid] = c
+            person_info[pid] = {"name": pname, "count": len(vecs)}
+
+        # Cross-identity similarity matrix
+        if len(centroids) > 1:
+            print("\n=======================================================")
+            print("         CROSS-IDENTITY SIMILARITY MATRIX              ")
+            print("=======================================================")
+            pids = list(centroids.keys())
+            for i in range(len(pids)):
+                for j in range(i + 1, len(pids)):
+                    p1, p2 = pids[i], pids[j]
+                    sim = float(np.dot(centroids[p1], centroids[p2]))
+                    p1_label = f"{person_info[p1]['name']} ({p1})"
+                    p2_label = f"{person_info[p2]['name']} ({p2})"
+                    print(f"  Cosine Similarity between '{p1_label}' and '{p2_label}': {sim:.4f}")
+                    if sim >= 0.55:
+                        print("    [CRITICAL] Similarity >= 0.55! High risk of mutual false acceptance. Increase tau or re-enroll.")
+                    elif sim >= 0.45:
+                        print("    [WARNING] Similarity in gray zone (0.45-0.55). Ensure tau_attendance >= 0.55 and margin_delta >= 0.10.")
+                    else:
+                        print("    [SAFE] Clear biometric separation (< 0.45).")
+        else:
+            print("\n[NOTE] Only 1 identity is enrolled in the database.")
+            print("When only 1 person is enrolled, any visitor face will only have this lone identity to compare against.")
+            print("Ensure tau_attendance >= 0.55 in Settings to prevent false matches from unknown visitors.")
+
+        print("=======================================================\n")
+    return 0
+
+
+def cmd_compare(args: argparse.Namespace) -> int:
+    """Compare two specific enrolled identities or query embedding."""
+    from frs.service.db import Database
+    db = Database()
+    p1 = args.id1.strip()
+    p2 = args.id2.strip()
+
+    with db._connect() as conn:
+        cur = conn.cursor()
+        embs1 = cur.execute("SELECT vector FROM embedding WHERE person_id = ?", (p1,)).fetchall()
+        embs2 = cur.execute("SELECT vector FROM embedding WHERE person_id = ?", (p2,)).fetchall()
+
+    if not embs1:
+        print(f"Person '{p1}' has no embeddings or was not found.")
+        return 1
+    if not embs2:
+        print(f"Person '{p2}' has no embeddings or was not found.")
+        return 1
+
+    vecs1 = [np.frombuffer(e["vector"], dtype=np.float32) for e in embs1]
+    vecs2 = [np.frombuffer(e["vector"], dtype=np.float32) for e in embs2]
+
+    scores = []
+    for v1 in vecs1:
+        for v2 in vecs2:
+            scores.append(float(np.dot(v1, v2)))
+
+    avg_s = float(np.mean(scores))
+    min_s = float(np.min(scores))
+    max_s = float(np.max(scores))
+
+    print(f"\n=======================================================")
+    print(f"  BIOMETRIC COMPARISON: '{p1}' vs '{p2}'")
+    print(f"=======================================================")
+    print(f"  Vectors: {len(vecs1)} vs {len(vecs2)} ({len(scores)} pairwise pairs)")
+    print(f"  Mean Cosine Similarity: {avg_s:.4f}")
+    print(f"  Min Similarity:         {min_s:.4f}")
+    print(f"  Max Similarity:         {max_s:.4f}")
+    if avg_s >= 0.55:
+        print("  Verdict: HIGH OVERLAP (>= 0.55) - likely to be confused without high tau.")
+    elif avg_s >= 0.45:
+        print("  Verdict: MODERATE SIMILARITY (0.45 - 0.55) - use margin_delta >= 0.10.")
+    else:
+        print("  Verdict: DISTINCT INDIVIDUALS (< 0.45) - cleanly separable.")
+    print("=======================================================\n")
+    return 0
+
+
 def cmd_remove(args: argparse.Namespace) -> int:
     """Remove a person from the gallery."""
     gal = _load_gallery()
@@ -258,6 +429,14 @@ def main() -> int:
     p_set_pw = sub.add_parser("set-password", help="Set or reset admin password")
     p_set_pw.add_argument("--password", required=True, help="New admin password (at least 8 chars, not 'admin')")
     p_set_pw.set_defaults(func=cmd_set_password)
+
+    p_check = sub.add_parser("check-embeddings", aliases=["embeddings"], help="Audit biometric embeddings and consistency")
+    p_check.set_defaults(func=cmd_check_embeddings)
+
+    p_cmp = sub.add_parser("compare", help="Compare two enrolled identities")
+    p_cmp.add_argument("id1", help="First person ID")
+    p_cmp.add_argument("id2", help="Second person ID")
+    p_cmp.set_defaults(func=cmd_compare)
 
     args = parser.parse_args()
     return args.func(args)

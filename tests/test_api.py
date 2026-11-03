@@ -194,3 +194,51 @@ def test_camera_status_and_toggle(test_config):
     status_resp2 = client.get("/api/camera/status")
     assert status_resp2.status_code == 200
     assert status_resp2.json()["active"] is False
+
+
+def test_camera_devices_and_switch(test_config):
+    """Test camera device listing and switching."""
+    dev_resp = client.get("/api/camera/devices", headers=_auth())
+    assert dev_resp.status_code == 200
+    data = dev_resp.json()
+    assert "current_index" in data
+    assert "devices" in data
+    assert isinstance(data["devices"], list)
+
+    # Test switching to camera 0
+    switch_resp = client.post("/api/camera/switch", json={"index": 0}, headers=_auth())
+    assert switch_resp.status_code == 200
+    assert switch_resp.json()["index"] == 0
+
+
+def test_update_thresholds(test_config):
+    """Test updating thresholds via API."""
+    update_resp = client.post(
+        "/api/config/thresholds",
+        json={"tau_attendance": 0.55, "tau_entry": 0.65, "margin_delta": 0.10},
+        headers=_auth(),
+    )
+    assert update_resp.status_code == 200
+    res_data = update_resp.json()
+    assert res_data["success"] is True
+    assert abs(res_data["config"]["tau_attendance"] - 0.55) < 0.001
+    assert abs(res_data["config"]["margin_delta"] - 0.10) < 0.001
+
+    # Verify invalid threshold rejected
+    bad_resp = client.post(
+        "/api/config/thresholds",
+        json={"tau_attendance": 1.50},
+        headers=_auth(),
+    )
+    assert bad_resp.status_code == 400
+
+
+def test_audit_embeddings(test_config):
+    """Test auditing embeddings via API."""
+    resp = client.get("/api/embeddings/audit", headers=_auth())
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "total_identities" in data
+    assert "tau_attendance" in data
+    assert "people" in data
+    assert isinstance(data["cross_similarities"], list)

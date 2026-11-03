@@ -77,13 +77,13 @@ class Embedder:
         Returns:
             Embedding vector: float32[512], L2-normalized (unit length).
         """
-        aligned = self._align_face(frame_bgr, face)
-        if aligned is None:
+        aligned_bgr = self._align_face(frame_bgr, face)
+        if aligned_bgr is None:
             raise ValueError("Face alignment failed")
 
-        # ArcFace expects RGB, normalized to [-1, 1], shape (1, 3, 112, 112)
-        emb = self._rec.forward(aligned)
-        emb = emb.astype(np.float32).flatten()
+        # InsightFace get_feat handles standard normalization internally:
+        # BGR->RGB, (x - 127.5) / 127.5, NCHW layout, and ONNX execution.
+        emb = self._rec.get_feat(aligned_bgr).flatten().astype(np.float32)
         # L2 normalize
         norm = np.linalg.norm(emb)
         if norm > 0:
@@ -111,11 +111,6 @@ class Embedder:
 
         M = tform.params[0:2, :]
         aligned = cv2.warpAffine(frame_bgr, M, (112, 112), borderValue=0.0)
-        # BGR -> RGB
-        aligned = cv2.cvtColor(aligned, cv2.COLOR_BGR2RGB)
-        # HWC -> CHW, add batch dim, normalize to [-1, 1]
-        aligned = aligned.transpose(2, 0, 1)[np.newaxis, ...].astype(np.float32)
-        aligned = (aligned - 127.5) / 127.5
         return aligned
 
     def close(self) -> None:

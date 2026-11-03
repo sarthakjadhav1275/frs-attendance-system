@@ -65,6 +65,11 @@ class DecisionEngine:
         self.tracks: dict[int, TrackState] = {}
         self._frame_counter = 0
 
+    def reset(self) -> None:
+        """Clear all tracks and reset frame counter."""
+        self.tracks.clear()
+        self._frame_counter = 0
+
     def _get_track(self, track_id: int) -> TrackState:
         if track_id not in self.tracks:
             self.tracks[track_id] = TrackState(track_id=track_id)
@@ -72,7 +77,7 @@ class DecisionEngine:
 
     def _cleanup_tracks(self, active_track_ids: List[int]) -> None:
         """Remove tracks not seen in this frame."""
-        to_remove = [tid for tid in self.tracks if tid not in active_track_ids]
+        to_remove = [tid for tid in list(self.tracks.keys()) if tid not in active_track_ids]
         for tid in to_remove:
             del self.tracks[tid]
 
@@ -88,17 +93,23 @@ class DecisionEngine:
         """Process one frame for a track, return current decision."""
         self._frame_counter += 1
         track = self._get_track(track_id)
-        active_ids = [track_id]
 
-        # COOLDOWN check
-        if track.cooldown_frames > 0:
-            track.cooldown_frames -= 1
-            if track.decided_person:
+        # COOLDOWN / DECIDED check
+        if track.stage in ("COOLDOWN", "DECIDED"):
+            if track.cooldown_frames > 0:
+                track.cooldown_frames -= 1
                 return Decision(
                     decision=DecisionType.COOLDOWN,
                     person_id=track.decided_person,
                     reason=f"cooldown ({track.cooldown_frames} frames left)",
                 )
+            else:
+                # Cooldown period completed! Reset track state cleanly to GATING
+                track.stage = "GATING"
+                track.decided_person = None
+                track.match_history.clear()
+                track.quality_history.clear()
+                track.liveness_scores.clear()
 
         # Stage: GATING - wait for quality pass
         if track.stage == "GATING":
@@ -146,14 +157,6 @@ class DecisionEngine:
                 reason=f"collecting votes ({len(track.match_history)}/{self.cfg.decision.n})",
             )
 
-        # Stage: DECIDED - already decided, wait for cooldown
-        if track.stage == "DECIDED":
-            return Decision(
-                decision=DecisionType.ALLOW if track.decided_person else DecisionType.DENY,
-                person_id=track.decided_person,
-                reason="already decided",
-            )
-
         return Decision(decision=DecisionType.DENY, reason="unknown stage")
 
     def _decide(self, track: TrackState) -> Decision:
@@ -165,16 +168,20 @@ class DecisionEngine:
         recent = list(track.match_history)[-cfg.n:]
         if not recent:
             track.stage = "GATING"
+            track.match_history.clear()
             return Decision(decision=DecisionType.DENY, reason="no matches")
 
-        # Count votes per person
+        # Count votes per person and gather gallery margins
         votes: dict[str, list[float]] = {}
+        margins: dict[str, list[float]] = {}
         for res in recent:
             if res.person_id:
                 votes.setdefault(res.person_id, []).append(res.score)
+                margins.setdefault(res.person_id, []).append(res.margin)
 
         if not votes:
             track.stage = "GATING"
+            track.match_history.clear()
             return Decision(decision=DecisionType.UNKNOWN, reason="no matches above threshold")
 
         # Find person with most votes
@@ -182,7 +189,11 @@ class DecisionEngine:
         best_scores = votes[best_person]
         vote_count = len(best_scores)
 
-        # Margin rule: best person's avg score vs second best person's best score
+        # Margin rule: must separate from gallery runner-up (gallery margin)
+        # AND from any conflicting votes in the window (voting margin)
+        gallery_margins = margins.get(best_person, [0.0])
+        avg_gallery_margin = float(np.mean(gallery_margins))
+
         other_best = 0.0
         for person, scores in votes.items():
             if person == best_person:
@@ -190,7 +201,8 @@ class DecisionEngine:
             other_best = max(other_best, max(scores))
 
         avg_score = float(np.mean(best_scores))
-        margin = avg_score - other_best
+        voting_margin = avg_score - other_best
+        margin = min(avg_gallery_margin, voting_margin)
 
         # Active threshold depends on mode
         tau = thresh.tau_entry if self.cfg.storage.mode == "entry" else thresh.tau_attendance
@@ -201,7 +213,7 @@ class DecisionEngine:
             margin >= thresh.margin_delta):
 
             track.decided_person = best_person
-            track.stage = "DECIDED"
+            track.stage = "COOLDOWN"
             track.cooldown_frames = int(self.cfg.operation.cooldown_s * 30)  # assume 30 FPS
             return Decision(
                 decision=DecisionType.ALLOW,
@@ -212,8 +224,10 @@ class DecisionEngine:
             )
         else:
             track.stage = "GATING"  # reset, try again
+            track.match_history.clear()
+            is_unknown = avg_score < tau
             return Decision(
-                decision=DecisionType.DENY,
+                decision=DecisionType.UNKNOWN if is_unknown else DecisionType.DENY,
                 score=avg_score,
                 margin=margin,
                 reason=f"k={vote_count}/{cfg.n} score={avg_score:.3f} margin={margin:.3f} (need k>={cfg.k}, tau>={tau}, margin>={thresh.margin_delta})",

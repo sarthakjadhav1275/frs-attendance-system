@@ -1,0 +1,16 @@
+# Ignore agent bundles, dependencies, and build artifacts
+.agents/
+.claude/
+.playwright-mcp/
+node_modules/
+dist/
+web/node_modules/
+web/dist/
+sqlite-dll-win-x64-3540100/
+data/
+models/
+results/
+graphify-out/
+.pytest_cache/
+.venv/
+

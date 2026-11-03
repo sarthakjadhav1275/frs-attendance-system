@@ -7,7 +7,7 @@ Tracks have a state machine: NEW -> ACTIVE -> LOST -> REMOVED
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List
+from typing import List, Optional
 
 import numpy as np
 
@@ -26,12 +26,14 @@ class Track:
     hits: int = 1  # total detections matched
     time_since_update: int = 0
     state: str = "NEW"  # NEW, ACTIVE, LOST, REMOVED
+    face: Optional[Face] = None
 
     def update(self, face: Face) -> None:
         """Update track with a new detection."""
         self.bbox = face.bbox.copy()
         self.landmark = face.landmark.copy()
         self.det_score = face.det_score
+        self.face = face
         self.age += 1
         self.hits += 1
         self.time_since_update = 0
@@ -42,6 +44,7 @@ class Track:
         """Advance track by one frame without detection."""
         self.age += 1
         self.time_since_update += 1
+        self.face = None
         if self.time_since_update > 5:  # max age before removal
             self.state = "REMOVED"
         elif self.state == "ACTIVE":
@@ -123,6 +126,7 @@ class Tracker:
                             bbox=face.bbox.copy(),
                             landmark=face.landmark.copy(),
                             det_score=face.det_score,
+                            face=face,
                         )
                     )
                     self._next_id += 1
@@ -140,6 +144,7 @@ class Tracker:
                         bbox=face.bbox.copy(),
                         landmark=face.landmark.copy(),
                         det_score=face.det_score,
+                        face=face,
                     )
                 )
                 self._next_id += 1

@@ -18,7 +18,7 @@ from fastapi.responses import StreamingResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
 from pathlib import Path
 
-from frs.config import load_config
+from frs.config import load_config, update_config_file
 from frs.service.db import Database, Person, Embedding
 from frs.core.quality import assess
 from frs.service.door import DoorController
@@ -249,6 +249,100 @@ async def list_people():
     return {"people": people}
 
 
+@app.get("/api/embeddings/audit", dependencies=[Depends(verify_admin_token)])
+async def audit_embeddings():
+    """Audit biometric embeddings, intra-person consistency, and cross-person separation."""
+    with db._connect() as conn:
+        cur = conn.cursor()
+        people_rows = cur.execute("SELECT id, name, role FROM person WHERE active = 1").fetchall()
+
+        people_stats = []
+        centroids: Dict[str, np.ndarray] = {}
+        person_names: Dict[str, str] = {}
+
+        for p in people_rows:
+            pid = p["id"]
+            pname = p["name"]
+            role = p["role"] or "Staff"
+            person_names[pid] = pname
+
+            embs = cur.execute(
+                "SELECT id, vector, quality, created_at FROM embedding WHERE person_id = ?",
+                (pid,),
+            ).fetchall()
+
+            if not embs:
+                people_stats.append({
+                    "id": pid,
+                    "name": pname,
+                    "role": role,
+                    "vector_count": 0,
+                    "intra_consistency": 0.0,
+                    "quality_avg": 0.0,
+                    "assessment": "NEEDS_CAPTURE",
+                })
+                continue
+
+            vecs = []
+            qualities = []
+            for e in embs:
+                v = np.frombuffer(e["vector"], dtype=np.float32)
+                vecs.append(v)
+                qualities.append(float(e["quality"] or 0))
+
+            intra_consistency = 1.0
+            if len(vecs) > 1:
+                pairs = []
+                for i in range(len(vecs)):
+                    for j in range(i + 1, len(vecs)):
+                        pairs.append(float(np.dot(vecs[i], vecs[j])))
+                intra_consistency = float(np.mean(pairs)) if pairs else 1.0
+
+            assessment = "EXCELLENT" if intra_consistency >= 0.85 else ("GOOD" if intra_consistency >= 0.70 else "LOW_CONSISTENCY")
+
+            c = np.mean(vecs, axis=0)
+            norm = np.linalg.norm(c)
+            if norm > 0:
+                c = c / norm
+            centroids[pid] = c
+
+            people_stats.append({
+                "id": pid,
+                "name": pname,
+                "role": role,
+                "vector_count": len(vecs),
+                "intra_consistency": round(intra_consistency, 4),
+                "quality_avg": round(float(np.mean(qualities)), 1) if qualities else 0.0,
+                "assessment": assessment,
+            })
+
+        cross_similarities = []
+        pids = list(centroids.keys())
+        for i in range(len(pids)):
+            for j in range(i + 1, len(pids)):
+                p1, p2 = pids[i], pids[j]
+                sim = float(np.dot(centroids[p1], centroids[p2]))
+                status = "CRITICAL" if sim >= 0.55 else ("WARNING" if sim >= 0.45 else "SAFE")
+                cross_similarities.append({
+                    "person1_id": p1,
+                    "person1_name": person_names[p1],
+                    "person2_id": p2,
+                    "person2_name": person_names[p2],
+                    "similarity": round(sim, 4),
+                    "status": status,
+                })
+
+        return {
+            "total_identities": len(people_rows),
+            "total_with_embeddings": len(centroids),
+            "tau_attendance": float(cfg.thresholds.tau_attendance),
+            "tau_entry": float(cfg.thresholds.tau_entry),
+            "margin_delta": float(cfg.thresholds.margin_delta),
+            "people": people_stats,
+            "cross_similarities": cross_similarities,
+        }
+
+
 @app.post("/api/people", dependencies=[Depends(verify_admin_token)])
 def add_person(person: dict):
     """Add a new person."""
@@ -313,6 +407,12 @@ async def remove_person(person_id: str):
 
     if db.remove_person(person_id):
         runner.gallery.remove(person_id)
+        if hasattr(runner, "decision_engine") and runner.decision_engine:
+            for t in list(runner.decision_engine.tracks.values()):
+                if t.decided_person == person_id:
+                    t.stage = "GATING"
+                    t.decided_person = None
+                    t.match_history.clear()
         return {"message": "Person removed successfully", "id": person_id}
     raise HTTPException(status_code=500, detail="Failed to remove person")
 
@@ -354,24 +454,60 @@ def enroll_snap(person_id: str):
     if not runner.is_camera_active():
         runner.start_camera()
 
-    frame = runner.get_latest_frame()
-    if frame is None and runner.cap and runner.cap.isOpened():
-        ok, frame = runner.cap.read()
+    # Wait up to 2.5 seconds for runner thread to produce a fresh frame
+    start_time = time.time()
+    frame = None
+    while time.time() - start_time < 2.5:
+        frame = runner.get_latest_raw_frame()
+        if frame is not None:
+            break
+        time.sleep(0.05)
+
     if frame is None:
-        raise HTTPException(status_code=503, detail="Camera frame unavailable")
+        frame = runner.get_latest_frame()
+
+    if frame is None:
+        raise HTTPException(status_code=503, detail="Camera frame unavailable. Ensure camera is powered on.")
 
     faces = runner.detector.detect(frame)
     if not faces:
         raise HTTPException(status_code=422, detail="No face detected. Please position yourself in front of the camera.")
 
-    face = faces[0]
+    # Pick the largest detected face
+    face = max(faces, key=lambda f: float((f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1])))
     quality = assess(frame, face)
     if not quality.passed:
         detail = quality.hint or "Face quality check failed. Please look straight into the camera."
-        raise HTTPException(status_code=422, detail=detail)
+        logger.warning("Enroll snap failed quality for %s: %s", person_id, detail)
+        raise HTTPException(status_code=422, detail=f"Quality check: {detail}")
 
     try:
         emb = runner.embedder.embed(frame, face)
+
+        # --- Duplicate-face guard -------------------------------------------
+        # Before storing, verify this face is not already enrolled under a
+        # DIFFERENT person ID. ArcFace same-person pairs reliably score >0.85;
+        # genuinely different people rarely exceed 0.60. We block at 0.85 to
+        # prevent silent duplicate enrollments that confuse the decision engine.
+        _DUP_THRESHOLD = 0.85
+        for _other_pid in runner.gallery.people():
+            if _other_pid == person_id:
+                continue
+            for _other_emb in runner.gallery.get(_other_pid):
+                _sim = float(np.dot(emb, _other_emb))
+                if _sim >= _DUP_THRESHOLD:
+                    _other_person = db.get_person(_other_pid)
+                    _other_name = _other_person.name if _other_person else _other_pid
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"This face is already enrolled as '{_other_name}' "
+                            f"(ID: {_other_pid}, similarity={_sim:.3f}). "
+                            "Delete the existing entry first, or use a different person."
+                        ),
+                    )
+        # -------------------------------------------------------------------
+
         embedding_record = Embedding(
             person_id=person_id,
             vector=emb.astype(np.float32).tobytes(),
@@ -402,6 +538,8 @@ def enroll_snap(person_id: str):
             "needed": needed,
             "quality": quality.face_size_px,
         }
+    except HTTPException:
+        raise
     except Exception as exc:
         logger.error("Enrollment snap failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
@@ -424,13 +562,35 @@ async def enroll_upload(person_id: str, file: UploadFile = File(...)):
     if not faces:
         raise HTTPException(status_code=422, detail="No face detected in the uploaded photo")
 
-    face = faces[0]
-    quality = assess(frame, face)
-    if quality.face_size_px < cfg.quality.min_face_px:
-        raise HTTPException(status_code=422, detail="Face too small. Please upload a clear headshot.")
+    face = max(faces, key=lambda f: float((f.bbox[2] - f.bbox[0]) * (f.bbox[3] - f.bbox[1])))
+    quality = assess(frame, face, blur_threshold=30.0)
+    if not quality.passed:
+        logger.warning("Enroll upload failed quality for %s: %s", person_id, quality.hint)
+        raise HTTPException(status_code=422, detail=f"Quality check: {quality.hint}")
 
     try:
         emb = runner.embedder.embed(frame, face)
+
+        # --- Duplicate-face guard -------------------------------------------
+        _DUP_THRESHOLD = 0.85
+        for _other_pid in runner.gallery.people():
+            if _other_pid == person_id:
+                continue
+            for _other_emb in runner.gallery.get(_other_pid):
+                _sim = float(np.dot(emb, _other_emb))
+                if _sim >= _DUP_THRESHOLD:
+                    _other_person = db.get_person(_other_pid)
+                    _other_name = _other_person.name if _other_person else _other_pid
+                    raise HTTPException(
+                        status_code=409,
+                        detail=(
+                            f"This face is already enrolled as '{_other_name}' "
+                            f"(ID: {_other_pid}, similarity={_sim:.3f}). "
+                            "Delete the existing entry first, or use a different person."
+                        ),
+                    )
+        # -------------------------------------------------------------------
+
         embedding_record = Embedding(
             person_id=person_id,
             vector=emb.astype(np.float32).tobytes(),
@@ -531,7 +691,7 @@ async def set_mode(payload: Optional[dict] = Body(default=None), mode: Optional[
 
 @app.get("/api/config", dependencies=[Depends(verify_admin_token)])
 async def get_config():
-    """Get read-only thresholds and system settings."""
+    """Get thresholds and system settings."""
     return {
         "tau_attendance": cfg.thresholds.tau_attendance,
         "tau_entry": cfg.thresholds.tau_entry,
@@ -539,10 +699,89 @@ async def get_config():
         "mode": cfg.storage.mode,
         "door_open_s": cfg.operation.door_open_s,
         "passive_threshold": cfg.liveness.passive_threshold,
+        "camera_index": cfg.camera.index,
+    }
+
+
+@app.post("/api/config/thresholds", dependencies=[Depends(verify_admin_token)])
+async def update_thresholds(payload: dict = Body(...)):
+    """Update recognition thresholds and anti-spoofing cutoff."""
+    global cfg
+    updates = {"thresholds": {}}
+
+    if "tau_attendance" in payload:
+        val = float(payload["tau_attendance"])
+        if not (0.10 <= val <= 0.95):
+            raise HTTPException(status_code=400, detail="tau_attendance must be between 0.10 and 0.95")
+        updates["thresholds"]["tau_attendance"] = val
+
+    if "tau_entry" in payload:
+        val = float(payload["tau_entry"])
+        if not (0.10 <= val <= 0.95):
+            raise HTTPException(status_code=400, detail="tau_entry must be between 0.10 and 0.95")
+        updates["thresholds"]["tau_entry"] = val
+
+    if "margin_delta" in payload:
+        val = float(payload["margin_delta"])
+        if not (0.01 <= val <= 0.50):
+            raise HTTPException(status_code=400, detail="margin_delta must be between 0.01 and 0.50")
+        updates["thresholds"]["margin_delta"] = val
+
+    if "passive_threshold" in payload:
+        val = float(payload["passive_threshold"])
+        if not (0.10 <= val <= 0.95):
+            raise HTTPException(status_code=400, detail="passive_threshold must be between 0.10 and 0.95")
+        updates["liveness"] = {"passive_threshold": val}
+
+    cfg = update_config_file(updates)
+    runner.update_config(cfg)
+
+    return {
+        "success": True,
+        "message": "Thresholds updated successfully",
+        "config": {
+            "tau_attendance": cfg.thresholds.tau_attendance,
+            "tau_entry": cfg.thresholds.tau_entry,
+            "margin_delta": cfg.thresholds.margin_delta,
+            "passive_threshold": cfg.liveness.passive_threshold,
+            "camera_index": cfg.camera.index,
+        },
     }
 
 
 # --- Video and WebSocket streams ---
+
+@app.get("/api/camera/devices", dependencies=[Depends(verify_admin_token)])
+def get_camera_devices():
+    """List detected camera devices on the host."""
+    devices = runner.get_available_cameras()
+    return {
+        "current_index": cfg.camera.index,
+        "devices": devices,
+    }
+
+
+@app.post("/api/camera/switch", dependencies=[Depends(verify_admin_token)])
+def switch_camera(payload: dict = Body(...)):
+    """Switch camera device/index."""
+    global cfg
+    if "index" not in payload:
+        raise HTTPException(status_code=400, detail="Missing 'index' parameter")
+
+    new_index = payload["index"]
+    if isinstance(new_index, str) and str(new_index).isdigit():
+        new_index = int(new_index)
+
+    cfg = update_config_file({"camera": {"index": new_index}})
+    runner.update_config(cfg)
+    success = runner.switch_camera(new_index)
+
+    return {
+        "success": success,
+        "index": new_index,
+        "active": runner.is_camera_active(),
+        "message": f"Switched to Camera {new_index}" if success else f"Could not connect to Camera {new_index}",
+    }
 
 @app.get("/api/camera/status")
 def get_camera_status():
@@ -572,7 +811,7 @@ def toggle_camera(payload: Optional[dict] = Body(default=None)):
     }
 
 
-def generate_frames():
+def generate_frames(raw: bool = False):
     """Generate MJPEG frames from the runner thread's latest frame."""
     placeholder_frame = np.zeros((480, 640, 3), dtype=np.uint8)
     cv2.putText(placeholder_frame, "Camera Standby (Powered Off)", (110, 230),
@@ -584,7 +823,7 @@ def generate_frames():
 
     while True:
         if runner.is_camera_active():
-            frame = runner.get_latest_frame()
+            frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
             if frame is not None:
                 ret, buffer = cv2.imencode(".jpg", frame)
                 frame_bytes = buffer.tobytes() if ret else placeholder_bytes
@@ -599,10 +838,10 @@ def generate_frames():
 
 
 @app.get("/api/video")
-def video_feed():
-    """MJPEG video stream endpoint."""
+def video_feed(raw: bool = False):
+    """MJPEG video stream endpoint. Set raw=true for clean unannotated frame (e.g. for enrollment preview)."""
     return StreamingResponse(
-        generate_frames(),
+        generate_frames(raw=raw),
         media_type="multipart/x-mixed-replace; boundary=frame",
     )
 
@@ -648,6 +887,12 @@ def clear_all_embeddings():
     """Clear ALL face embeddings in database and in memory."""
     deleted = db.clear_embeddings()
     runner.gallery.clear()
+    if hasattr(runner, "decision_engine") and runner.decision_engine:
+        runner.decision_engine.reset()
+    if hasattr(runner, "tracker") and runner.tracker:
+        runner.tracker.reset()
+    if hasattr(runner, "liveness_engine") and runner.liveness_engine:
+        runner.liveness_engine.reset()
     return {"message": f"Cleared all {deleted} face embeddings", "deleted": deleted}
 
 
@@ -677,6 +922,12 @@ async def reset_database(request: Request):
 
     db.reset_all()
     runner.gallery.clear()
+    if hasattr(runner, "decision_engine") and runner.decision_engine:
+        runner.decision_engine.reset()
+    if hasattr(runner, "tracker") and runner.tracker:
+        runner.tracker.reset()
+    if hasattr(runner, "liveness_engine") and runner.liveness_engine:
+        runner.liveness_engine.reset()
     return {"message": "Factory reset complete: all records cleared"}
 
 

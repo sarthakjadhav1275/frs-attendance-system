@@ -43,6 +43,8 @@ export default function Live() {
   // Camera Power Switch State
   const [cameraActive, setCameraActive] = useState<boolean>(false);
   const [togglingCamera, setTogglingCamera] = useState<boolean>(false);
+  const [cameraDevices, setCameraDevices] = useState<Array<{ index: number | string; label: string }>>([]);
+  const [selectedCamera, setSelectedCamera] = useState<number | string>(0);
 
   // Simulated Gate Reactive State
   const [gateStatus, setGateStatus] = useState<"idle" | "granted" | "denied">("idle");
@@ -60,6 +62,26 @@ export default function Live() {
         setCameraActive(data.camera_active);
       }
     }).catch(() => {});
+
+    api.getCameraDevices().then((res) => {
+      if (res.devices && res.devices.length > 0) {
+        setCameraDevices(res.devices);
+      }
+      if (res.current_index !== undefined) {
+        setSelectedCamera(res.current_index);
+      }
+    }).catch(() => {});
+  };
+
+  const handleSwitchCamera = async (newIdx: number | string) => {
+    try {
+      const res = await api.switchCamera(newIdx);
+      setSelectedCamera(res.index);
+      setVideoTimestamp(Date.now());
+      loadStats();
+    } catch (err) {
+      console.error("Failed to switch camera:", err);
+    }
   };
 
   useEffect(() => {
@@ -75,13 +97,13 @@ export default function Live() {
         if (data.type === "decision" || data.type === "door") {
           setEvents((prev) => [data, ...prev].slice(0, 30));
 
-          if (data.type === "door" && stats) {
+          if (data.type === "door") {
             const newState = (data.state === "open" || data.state === "unlocked") ? "unlocked" : "locked";
             setStats((s) => s ? { ...s, door_state: newState } : null);
             if (newState === "unlocked") {
               setGateStatus("granted");
-            } else if (newState === "locked" && gateStatus === "granted") {
-              setGateStatus("idle");
+            } else if (newState === "locked") {
+              setGateStatus((prev) => (prev === "granted" ? "idle" : prev));
             }
           }
 
@@ -99,19 +121,19 @@ export default function Live() {
               gateTimeoutRef.current = setTimeout(() => {
                 setGateStatus("idle");
               }, 3500);
-            } else if (data.decision === "deny") {
+            } else if (data.decision === "deny" || data.decision === "unknown") {
               setGateStatus("denied");
               setGatePersonName(data.person || null);
               setGatePersonId(data.person || null);
               setGateScore(data.score ?? null);
 
               let reasonText = "Identity Verification Failed";
-              if (data.liveness !== undefined && data.liveness < 0.5) {
+              if (data.decision === "unknown" || !data.person) {
+                reasonText = "Unrecognized Face (Not Enrolled)";
+              } else if (data.liveness !== undefined && data.liveness < 0.5) {
                 reasonText = "Passive Liveness Spoof Challenge Failed";
               } else if (data.score !== undefined && data.score < 0.35) {
                 reasonText = "Confidence Below Minimum Cutoff Threshold";
-              } else if (!data.person) {
-                reasonText = "Unrecognized Face (Not Enrolled)";
               }
               setGateReason(reasonText);
 
@@ -132,7 +154,7 @@ export default function Live() {
       if (gateTimeoutRef.current) clearTimeout(gateTimeoutRef.current);
       ws.close();
     };
-  }, [stats, gateStatus]);
+  }, []);
 
   const handleToggleMode = async (targetMode: "attendance" | "entry") => {
     if (mode === targetMode || switchingMode) return;
@@ -334,7 +356,7 @@ export default function Live() {
             <Camera className={`w-3.5 h-3.5 ${cameraActive ? "text-[#00e599]" : "text-[#5c657a]"}`} />
           </div>
           <div className="text-xs font-semibold text-[#f3f4f8] mt-1 truncate">
-            {cameraActive ? "HP TrueVision HD Camera" : "Sensor Standby (Off)"}
+            {cameraActive ? `Camera Device (Index ${selectedCamera})` : "Sensor Standby (Off)"}
           </div>
           <span className="text-[10px] font-mono text-[#5c657a]">
             {cameraActive ? "640×480 • 30 FPS • Active" : "Unmounted • Privacy Safe"}
@@ -346,14 +368,40 @@ export default function Live() {
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Live Camera Stream */}
         <div className="lg:col-span-8 bg-[#12141c] border border-[#1d2230] rounded-xl p-4 flex flex-col">
-          <div className="flex items-center justify-between mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-2">
               <Camera className={`w-4 h-4 ${cameraActive ? "text-[#00e599]" : "text-[#5c657a]"}`} />
               <h2 className="text-xs font-medium uppercase tracking-wider text-[#9aa3b8]">Live Video Stream</h2>
             </div>
             
-            {/* Camera Controls: Switch + Reconnect */}
+            {/* Camera Controls: Device Switch + Power + Reconnect */}
             <div className="flex items-center gap-2">
+              {/* Camera Device Selector Dropdown */}
+              <select
+                value={selectedCamera}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  const num = Number(val);
+                  handleSwitchCamera(isNaN(num) ? val : num);
+                }}
+                className="px-2 py-1 bg-[#181b24] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] rounded-md text-xs font-mono focus:outline-none focus:border-[#00e599] cursor-pointer"
+                title="Switch active camera sensor"
+              >
+                {cameraDevices.length > 0 ? (
+                  cameraDevices.map((dev) => (
+                    <option key={dev.index} value={dev.index}>
+                      {dev.label}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value={0}>Camera 0 (Default)</option>
+                    <option value={1}>Camera 1</option>
+                    <option value={2}>Camera 2</option>
+                  </>
+                )}
+              </select>
+
               {/* Camera Hardware Power Switch */}
               <button
                 onClick={handleToggleCamera}

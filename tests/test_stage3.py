@@ -98,5 +98,104 @@ def test_decision_type_enum():
     assert DecisionType.UNKNOWN.value == "unknown"
 
 
+def test_decision_cooldown_and_reset():
+    """Track transitions to COOLDOWN after ALLOW, and resets cleanly after cooldown expires."""
+    gal = Gallery()
+    emb_alice = np.random.randn(512).astype(np.float32)
+    emb_alice = emb_alice / np.linalg.norm(emb_alice)
+    gal.add("alice", emb_alice)
+
+    engine = DecisionEngine(gal)
+    engine.cfg.decision.n = 3
+    engine.cfg.decision.k = 2
+    engine.cfg.decision.embed_every_n_frames = 1
+    engine.cfg.thresholds.tau_attendance = 0.50
+    engine.cfg.thresholds.margin_delta = 0.05
+    engine.cfg.operation.cooldown_s = 0.1  # 3 frames cooldown
+
+    face = _make_face(100, 100, 100, 100)
+    qr = QualityReport(passed=True, face_size_px=100, yaw_deg=0.0, pitch_deg=0.0, blur_score=100.0, hint=None)
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    # Frame 1: GATING -> transitions to LIVENESS
+    d1 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d1.decision == DecisionType.GATING
+
+    # Frame 2: LIVENESS -> transitions to MATCHING
+    d2 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d2.decision == DecisionType.LIVENESS
+
+    # Frame 3: MATCHING (vote 1/3)
+    d3 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d3.decision == DecisionType.LIVENESS
+
+    # Frame 4: MATCHING (vote 2/3)
+    d4 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d4.decision == DecisionType.LIVENESS
+
+    # Frame 5: MATCHING (vote 3/3 -> decide!)
+    d5 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d5.decision == DecisionType.ALLOW
+    assert d5.person_id == "alice"
+
+    # Frame 6: in COOLDOWN (3 frames total: frame 6, 7, 8)
+    d6 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d6.decision == DecisionType.COOLDOWN
+    assert d6.person_id == "alice"
+
+    # Frame 7: in COOLDOWN
+    d7 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d7.decision == DecisionType.COOLDOWN
+
+    # Frame 8: last frame in COOLDOWN (0 frames left)
+    d8 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d8.decision == DecisionType.COOLDOWN
+
+    # Frame 9: cooldown completed -> resets cleanly to GATING
+    d9 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
+    assert d9.decision == DecisionType.GATING
+    assert engine.tracks[1].decided_person is None
+    assert len(engine.tracks[1].match_history) == 0
+
+
+def test_stranger_face_rejected():
+    """Stranger with low similarity score is rejected as UNKNOWN and never ALLOWED."""
+    gal = Gallery()
+    emb_alice = np.random.randn(512).astype(np.float32)
+    emb_alice = emb_alice / np.linalg.norm(emb_alice)
+    gal.add("alice", emb_alice)
+
+    engine = DecisionEngine(gal)
+    engine.cfg.decision.n = 2
+    engine.cfg.decision.k = 2
+    engine.cfg.decision.embed_every_n_frames = 1
+    engine.cfg.thresholds.tau_attendance = 0.60
+    engine.cfg.thresholds.margin_delta = 0.05
+
+    # Stranger has orthogonal embedding (similarity ~ 0.0)
+    emb_stranger = np.random.randn(512).astype(np.float32)
+    emb_stranger = emb_stranger - np.dot(emb_stranger, emb_alice) * emb_alice
+    emb_stranger = emb_stranger / np.linalg.norm(emb_stranger)
+
+    face = _make_face(100, 100, 100, 100)
+    qr = QualityReport(passed=True, face_size_px=100, yaw_deg=0.0, pitch_deg=0.0, blur_score=100.0, hint=None)
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+
+    # Frame 1: GATING
+    engine.process(2, face, qr, 0.9, frame, lambda f, b: emb_stranger)
+    # Frame 2: LIVENESS
+    engine.process(2, face, qr, 0.9, frame, lambda f, b: emb_stranger)
+    # Frame 3: MATCHING (vote 1/2)
+    engine.process(2, face, qr, 0.9, frame, lambda f, b: emb_stranger)
+    # Frame 4: MATCHING (vote 2/2 -> decide!)
+    d = engine.process(2, face, qr, 0.9, frame, lambda f, b: emb_stranger)
+
+    # Must NOT allow stranger!
+    assert d.decision != DecisionType.ALLOW
+    assert d.person_id is None
+    assert engine.tracks[2].decided_person is None
+    assert engine.tracks[2].stage == "GATING"
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

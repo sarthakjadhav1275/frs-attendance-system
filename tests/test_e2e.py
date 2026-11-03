@@ -90,14 +90,42 @@ def test_decision_voting_k_of_n():
 
 def test_cli_enroll_list_remove(tmp_path, monkeypatch):
     """CLI: enroll -> list -> remove -> list."""
+    import cv2
     import frs.cli as cli
 
     # Redirect gallery path to tmp
     monkeypatch.setattr(cli, "GALLERY_PATH", tmp_path / "gallery.npz")
 
+    # Create dummy image and test folder
+    img_folder = tmp_path / "enroll_imgs"
+    img_folder.mkdir()
+    dummy_img = np.zeros((100, 100, 3), dtype=np.uint8)
+    cv2.imwrite(str(img_folder / "alice_1.jpg"), dummy_img)
+
+    # Mock Detector and Embedder to avoid requiring real face images/models
+    class MockFace:
+        bbox = np.array([10, 10, 50, 50], dtype=np.float32)
+        det_score = 0.95
+
+    class MockDet:
+        def detect(self, f):
+            return [MockFace()]
+        def close(self):
+            pass
+
+    class MockEmb:
+        def embed(self, f, face):
+            e = np.ones(512, dtype=np.float32)
+            return e / np.linalg.norm(e)
+        def close(self):
+            pass
+
+    monkeypatch.setattr(cli, "Detector", MockDet)
+    monkeypatch.setattr(cli, "Embedder", MockEmb)
+
     # Enroll from folder
     rc = cli.cmd_enroll(__import__("argparse").Namespace(
-        name="alice", folder="data"
+        name="alice", folder=str(img_folder)
     ))
     assert rc == 0
 
