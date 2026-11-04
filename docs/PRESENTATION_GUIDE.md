@@ -124,3 +124,4 @@
 1. **Local Edge Storage**: No facial data or vectors are ever transmitted to cloud servers.  
 2. **Explicit Consent**: Only consenting volunteers are registered.  
 3. **Right to Erasure**: We provide a dedicated 'Wipe Embeddings' function that permanently purges an individual's 512-dimensional vector while retaining non-biometric administrative records."*
+

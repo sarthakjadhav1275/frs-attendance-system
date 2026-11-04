@@ -242,3 +242,70 @@ def test_audit_embeddings(test_config):
     assert "tau_attendance" in data
     assert "people" in data
     assert isinstance(data["cross_similarities"], list)
+
+
+def test_dispatch_missing_person_id():
+    """Test dispatch returns 400 when person_id is missing."""
+    resp = client.post(
+        "/api/share/dispatch",
+        json={"target_url": "http://localhost:3000/webhook"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Missing 'person_id' in request body"
+
+
+def test_dispatch_missing_target_url():
+    """Test dispatch returns 400 when target_url is missing."""
+    resp = client.post(
+        "/api/share/dispatch",
+        json={"person_id": "test_user"}
+    )
+    assert resp.status_code == 400
+    assert resp.json()["detail"] == "Missing 'target_url' in request body"
+
+
+def test_dispatch_forbidden_domain():
+    """Test dispatch returns 403 when target_url is not in allowed domains."""
+    resp = client.post(
+        "/api/share/dispatch",
+        json={"person_id": "test_user", "target_url": "http://invalid-url.com"}
+    )
+    assert resp.status_code == 403
+    assert resp.json()["detail"] == "Target URL not allowed"
+
+
+def test_dispatch_person_not_found():
+    """Test dispatch returns 404 when person_id is not in database."""
+    resp = client.post(
+        "/api/share/dispatch",
+        json={"person_id": "nonexistent_person_xyz_123", "target_url": "http://localhost:3000/webhook"}
+    )
+    assert resp.status_code == 404
+    assert resp.json()["detail"] == "Person not found"
+
+
+def test_dispatch_success_and_verification_endpoint():
+    """Test dispatch returns 200 for valid person and allowed target URL."""
+    from frs.service.db import Person
+    test_p = Person(id="dispatch_test_p", name="Dispatch Test User", role="qa")
+    db.add_person(test_p)
+    try:
+        resp = client.post(
+            "/api/share/dispatch",
+            json={"person_id": "dispatch_test_p", "target_url": "http://localhost:3000/webhook"}
+        )
+        assert resp.status_code == 200
+        assert resp.json() == {
+            "status": "success",
+            "message": "Data dispatched to http://localhost:3000/webhook"
+        }
+
+        # Also test GET /api/external/verification/{person_id}
+        verify_resp = client.get("/api/external/verification/dispatch_test_p")
+        assert verify_resp.status_code == 200
+        vdata = verify_resp.json()
+        assert vdata["id"] == "dispatch_test_p"
+        assert vdata["name"] == "Dispatch Test User"
+        assert "timing_details" in vdata
+    finally:
+        db.remove_person("dispatch_test_p")

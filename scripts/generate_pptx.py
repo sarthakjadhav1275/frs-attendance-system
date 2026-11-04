@@ -483,3 +483,4 @@ def create_deck(output_path: str = "presentation/FRS_System_Presentation.pptx"):
 
 if __name__ == "__main__":
     create_deck()
+

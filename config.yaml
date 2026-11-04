@@ -56,3 +56,17 @@ storage:
   cors_origin: http://localhost:5173
   bind_host: 127.0.0.1
   mode: attendance         # attendance | entry
+
+# --- Webhook Dispatch ------------------------------------------------------
+webhook:
+  allowed_domains:
+    - "localhost:3000"
+    - "127.0.0.1:3000"
+    - "localhost:8000"
+    - "example.com"
+    - "internal.system.local"
+    - "ngrok.io"
+    - "ngrok-free.app"
+  hmac_secret: "your-secure-hmac-secret-key-change-in-production"
+  max_retries: 3
+  timeout_seconds: 5

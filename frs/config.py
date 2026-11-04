@@ -83,6 +83,21 @@ class StorageConfig:
 
 
 @dataclass
+class WebhookConfig:
+    allowed_domains: list[str] = field(default_factory=lambda: [
+        "http://localhost:3000",
+        "http://127.0.0.1:3000",
+        "https://example.com",
+        "https://internal.system.local",
+        "ngrok.io",
+        "ngrok-free.app",
+    ])
+    hmac_secret: str = "your-secure-hmac-secret-key-change-in-production"
+    max_retries: int = 3
+    timeout_seconds: int = 5
+
+
+@dataclass
 class Config:
     """Top-level configuration. Loaded from ``config.yaml``."""
 
@@ -94,6 +109,7 @@ class Config:
     liveness: LivenessConfig
     operation: OperationConfig
     storage: StorageConfig
+    webhook: WebhookConfig = field(default_factory=WebhookConfig)
 
     @property
     def mode(self) -> str:
@@ -122,6 +138,7 @@ def load_config(path: Path | str = CONFIG_PATH) -> Config:
         liveness=LivenessConfig(**raw["liveness"]),
         operation=OperationConfig(**raw["operation"]),
         storage=StorageConfig(**raw["storage"]),
+        webhook=WebhookConfig(**raw["webhook"]) if "webhook" in raw else WebhookConfig(),
     )
 
 

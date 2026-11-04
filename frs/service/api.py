@@ -4,9 +4,14 @@ import asyncio
 import queue
 
 import base64
+import json
 import logging
-import threading
+import hmac
+import hashlib
 import time
+import random
+import threading
+import requests
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -16,6 +21,7 @@ from fastapi import Body, Depends, FastAPI, File, HTTPException, Query, Request,
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse, HTMLResponse, FileResponse
 from fastapi.staticfiles import StaticFiles
+from fastapi.background import BackgroundTasks
 from pathlib import Path
 
 from frs.config import load_config, update_config_file
@@ -99,22 +105,16 @@ async def verify_admin_token(request: Request) -> str:
 # --- Public routes ---
 
 dist_dir = Path("dist")
-
-
 @app.get("/")
 def index():
     """Root endpoint: serves React SPA if built, else fallback status page."""
     if (dist_dir / "index.html").exists():
         return FileResponse(dist_dir / "index.html")
     return HTMLResponse("<!DOCTYPE html><html><body><h1>FRS System Running</h1></body></html>")
-
-
 @app.get("/api/health")
 async def health_check():
     """Health check endpoint."""
     return {"status": "healthy"}
-
-
 @app.get("/api/auth/status")
 async def auth_status():
     """Check if initial admin password setup has been completed."""
@@ -123,8 +123,6 @@ async def auth_status():
         "setup_required": stored_hash is None,
         "mode": cfg.storage.mode,
     }
-
-
 @app.post("/api/auth/setup")
 async def auth_setup(request: Request):
     """Initial setup endpoint: set admin password on first run."""
@@ -145,8 +143,6 @@ async def auth_setup(request: Request):
         return {"message": "Admin password set successfully", "token": token, "expires_in": 3600}
     except PasswordPolicyError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-
-
 @app.post("/api/auth/login")
 async def login(request: Request):
     """Admin login endpoint with scrypt verification, login lockout, and expiring tokens."""
@@ -195,9 +191,7 @@ async def login(request: Request):
     token = token_manager.create_token(ttl_s=3600)
     return {"token": token, "expires_in": 3600}
 
-
 # --- Protected routes ---
-
 @app.get("/api/stats", dependencies=[Depends(verify_admin_token)])
 async def get_stats():
     """Quick system metrics for the dashboard."""
@@ -221,8 +215,6 @@ async def get_stats():
         "door_state": runner.door.state if hasattr(runner, "door") else "closed",
         "camera_active": runner.cap is not None and runner.cap.isOpened() if hasattr(runner, "cap") else False,
     }
-
-
 @app.get("/api/people", dependencies=[Depends(verify_admin_token)])
 async def list_people():
     """List all active enrolled people with embedding count."""
@@ -247,8 +239,6 @@ async def list_people():
                 "embedding_count": row["embedding_count"] or 0,
             })
     return {"people": people}
-
-
 @app.get("/api/embeddings/audit", dependencies=[Depends(verify_admin_token)])
 async def audit_embeddings():
     """Audit biometric embeddings, intra-person consistency, and cross-person separation."""
@@ -341,8 +331,6 @@ async def audit_embeddings():
             "people": people_stats,
             "cross_similarities": cross_similarities,
         }
-
-
 @app.post("/api/people", dependencies=[Depends(verify_admin_token)])
 def add_person(person: dict):
     """Add a new person."""
@@ -359,8 +347,6 @@ def add_person(person: dict):
     if db.add_person(new_person):
         return {"message": "Person added successfully", "id": new_person.id}
     raise HTTPException(status_code=400, detail="Person already exists")
-
-
 @app.get("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
 def get_person(person_id: str):
     """Get details of a specific person."""
@@ -374,8 +360,6 @@ def get_person(person_id: str):
             "active": person.active,
         }
     raise HTTPException(status_code=404, detail="Person not found")
-
-
 @app.patch("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
 def update_person(person_id: str, updates: dict):
     """Update or disable a person."""
@@ -396,8 +380,6 @@ def update_person(person_id: str, updates: dict):
         conn.commit()
 
     return {"message": "Person updated successfully", "id": person_id}
-
-
 @app.delete("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
 async def remove_person(person_id: str):
     """Remove a person and their data."""
@@ -415,8 +397,6 @@ async def remove_person(person_id: str):
                     t.match_history.clear()
         return {"message": "Person removed successfully", "id": person_id}
     raise HTTPException(status_code=500, detail="Failed to remove person")
-
-
 @app.post("/api/enroll/{person_id}/start", dependencies=[Depends(verify_admin_token)])
 async def start_enrollment(person_id: str):
     """Start guided enrollment for a person."""
@@ -432,8 +412,6 @@ async def start_enrollment(person_id: str):
         "hint": "Look straight at the camera",
     })
     return {"message": f"Enrollment started for {person.name}", "person_id": person_id}
-
-
 @app.post("/api/enroll/{person_id}/cancel", dependencies=[Depends(verify_admin_token)])
 async def cancel_enrollment(person_id: str):
     """Cancel guided enrollment."""
@@ -442,8 +420,6 @@ async def cancel_enrollment(person_id: str):
         "text": f"Enrollment cancelled for {person_id}",
     })
     return {"message": "Enrollment cancelled"}
-
-
 @app.post("/api/enroll/{person_id}/snap", dependencies=[Depends(verify_admin_token)])
 def enroll_snap(person_id: str):
     """Capture a face sample from the live camera for enrollment."""
@@ -543,8 +519,6 @@ def enroll_snap(person_id: str):
     except Exception as exc:
         logger.error("Enrollment snap failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
-
-
 @app.post("/api/enroll/{person_id}/upload", dependencies=[Depends(verify_admin_token)])
 async def enroll_upload(person_id: str, file: UploadFile = File(...)):
     """Upload a headshot photo for enrollment."""
@@ -615,16 +589,11 @@ async def enroll_upload(person_id: str, file: UploadFile = File(...)):
     except Exception as exc:
         logger.error("Enrollment upload failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
-
-
-
 @app.get("/api/attendance", dependencies=[Depends(verify_admin_token)])
 async def get_attendance(date: Optional[str] = Query(None)):
     """Get attendance records, optionally filtered by date (YYYY-MM-DD)."""
     records = attendance_service.get_attendance(date)
     return {"attendance": records}
-
-
 @app.get("/api/attendance/export.csv", dependencies=[Depends(verify_admin_token)])
 def export_attendance_csv(date: Optional[str] = Query(None)):
     """Export attendance records as CSV."""
@@ -634,8 +603,6 @@ def export_attendance_csv(date: Optional[str] = Query(None)):
         media_type="text/csv",
         headers={"Content-Disposition": f"attachment; filename=attendance_{date or 'all'}.csv"},
     )
-
-
 @app.get("/api/events", dependencies=[Depends(verify_admin_token)])
 async def get_events(
     mode: Optional[str] = None,
@@ -671,14 +638,10 @@ async def get_events(
         events = [dict(row) for row in cursor.fetchall()]
 
     return {"events": events}
-
-
 @app.get("/api/mode", dependencies=[Depends(verify_admin_token)])
 async def get_mode():
     """Get current operating mode (attendance or entry)."""
     return {"mode": cfg.storage.mode}
-
-
 @app.put("/api/mode", dependencies=[Depends(verify_admin_token)])
 async def set_mode(payload: Optional[dict] = Body(default=None), mode: Optional[str] = None):
     """Set operating mode (attendance or entry). Accepts JSON body or query param."""
@@ -687,8 +650,6 @@ async def set_mode(payload: Optional[dict] = Body(default=None), mode: Optional[
         raise HTTPException(status_code=400, detail="Invalid mode. Must be 'attendance' or 'entry'")
     cfg.storage.mode = target_mode
     return {"message": "Mode set successfully", "mode": target_mode}
-
-
 @app.get("/api/config", dependencies=[Depends(verify_admin_token)])
 async def get_config():
     """Get thresholds and system settings."""
@@ -701,8 +662,6 @@ async def get_config():
         "passive_threshold": cfg.liveness.passive_threshold,
         "camera_index": cfg.camera.index,
     }
-
-
 @app.post("/api/config/thresholds", dependencies=[Depends(verify_admin_token)])
 async def update_thresholds(payload: dict = Body(...)):
     """Update recognition thresholds and anti-spoofing cutoff."""
@@ -747,10 +706,7 @@ async def update_thresholds(payload: dict = Body(...)):
             "camera_index": cfg.camera.index,
         },
     }
-
-
 # --- Video and WebSocket streams ---
-
 @app.get("/api/camera/devices", dependencies=[Depends(verify_admin_token)])
 def get_camera_devices():
     """List detected camera devices on the host."""
@@ -759,8 +715,6 @@ def get_camera_devices():
         "current_index": cfg.camera.index,
         "devices": devices,
     }
-
-
 @app.post("/api/camera/switch", dependencies=[Depends(verify_admin_token)])
 def switch_camera(payload: dict = Body(...)):
     """Switch camera device/index."""
@@ -782,14 +736,11 @@ def switch_camera(payload: dict = Body(...)):
         "active": runner.is_camera_active(),
         "message": f"Switched to Camera {new_index}" if success else f"Could not connect to Camera {new_index}",
     }
-
 @app.get("/api/camera/status")
 def get_camera_status():
     """Get real-time camera hardware power state."""
     active = runner.is_camera_active() if hasattr(runner, "is_camera_active") else False
     return {"active": active}
-
-
 @app.post("/api/camera/toggle", dependencies=[Depends(verify_admin_token)])
 def toggle_camera(payload: Optional[dict] = Body(default=None)):
     """Toggle camera hardware power on or off."""
@@ -809,71 +760,218 @@ def toggle_camera(payload: Optional[dict] = Body(default=None)):
         "active": active,
         "message": "Camera hardware activated" if active else "Camera entered standby mode",
     }
-
-
-def generate_frames(raw: bool = False):
-    """Generate MJPEG frames from the runner thread's latest frame."""
-    placeholder_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-    cv2.putText(placeholder_frame, "Camera Standby (Powered Off)", (110, 230),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 190, 205), 2)
-    cv2.putText(placeholder_frame, "Switch camera on to begin vision inference", (100, 270),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 110, 130), 1)
-    _, placeholder_buf = cv2.imencode(".jpg", placeholder_frame)
-    placeholder_bytes = placeholder_buf.tobytes()
-
-    while True:
-        if runner.is_camera_active():
-            frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
-            if frame is not None:
-                ret, buffer = cv2.imencode(".jpg", frame)
-                frame_bytes = buffer.tobytes() if ret else placeholder_bytes
-            else:
-                frame_bytes = placeholder_bytes
-        else:
-            frame_bytes = placeholder_bytes
-
-        yield (b"--frame\r\n"
-               b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n\r\n")
-        time.sleep(1.0 / max(float(cfg.camera.fps), 1.0))
-
-
-@app.get("/api/video")
-def video_feed(raw: bool = False):
-    """MJPEG video stream endpoint. Set raw=true for clean unannotated frame (e.g. for enrollment preview)."""
-    return StreamingResponse(
-        generate_frames(raw=raw),
-        media_type="multipart/x-mixed-replace; boundary=frame",
-    )
-
-
-@app.websocket("/ws/events")
-async def websocket_events(websocket: WebSocket):
-    """WebSocket endpoint for streaming live events and prompts."""
-    await websocket.accept()
-    q = runner.subscribe_events()
+@app.post("/api/share/dispatch")
+async def send_verification_to_partner(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    target_url: Optional[str] = Query(None)
+):
+    """
+    Fetches the person's info, latest attendance timing, and latest capture,
+    then sends it as JSON to target_url.
+    """
     try:
-        # Send initial door state
-        await websocket.send_json({"type": "door", "state": runner.door.state})
-        last_ping = time.time()
-        while True:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    person_id = body.get("person_id")
+    if not person_id:
+        raise HTTPException(status_code=400, detail="Missing 'person_id' in request body")
+
+    url = body.get("target_url") or target_url
+    if not url:
+        raise HTTPException(status_code=400, detail="Missing 'target_url' in request body")
+
+    # Validate target_url format
+    if not url.startswith("http://") and not url.startswith("https://"):
+        raise HTTPException(status_code=400, detail="Invalid target_url: must start with http:// or https://")
+
+    # Validate allowed domains
+    cfg = load_config()
+    allowed_domains = getattr(cfg.webhook, "allowed_domains", [
+        "localhost:3000", "127.0.0.1:3000", "example.com", "internal.system.local", "ngrok.io", "ngrok-free.app"
+    ])
+    url_host = url.split("://")[-1].split("/")[0].lower()
+    url_domain = url_host.split(":")[0]
+
+    def is_domain_permitted(host: str, domain: str, allowed_list: list) -> bool:
+        for a in allowed_list:
+            clean_a = a.split("://")[-1].split("/")[0].lower()
+            if host == clean_a or domain == clean_a or domain.endswith("." + clean_a) or clean_a in host or clean_a in domain:
+                return True
+        return False
+
+    if not is_domain_permitted(url_host, url_domain, allowed_domains):
+        raise HTTPException(status_code=403, detail="Target URL not allowed")
+
+    # 1. Fetch person identity
+    person = db.get_person(person_id)
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+
+    # 2. Get timing details from attendance table
+    now = datetime.now()
+    timing_details = {
+        "timestamp_utc": now.isoformat() + "Z",
+        "date": now.strftime("%Y-%m-%d"),
+        "first_in": None,
+        "last_seen": None
+    }
+
+    with db._connect() as conn:
+        row = conn.cursor().execute(
+            "SELECT first_in, last_seen, date FROM attendance WHERE person_id = ? ORDER BY date DESC LIMIT 1",
+            (person_id,)
+        ).fetchone()
+
+    if row:
+        timing_details["date"] = row["date"] if row["date"] else now.strftime("%Y-%m-%d")
+        timing_details["first_in"] = row["first_in"] if row["first_in"] else now.strftime("%H:%M:%S")
+        timing_details["last_seen"] = row["last_seen"] if row["last_seen"] else now.strftime("%H:%M:%S")
+
+    # 3. Capture current frame from camera runner as the photo
+    photo_b64 = None
+    if runner and hasattr(runner, "_last_frame") and runner._last_frame is not None:
+        _, buf = cv2.imencode(".jpg", runner._last_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        photo_b64 = f"data:image/jpeg;base64,{base64.b64encode(buf).decode('utf-8')}"
+
+    # 4. Construct payload
+    payload = {
+        "id": person.id,
+        "name": person.name,
+        "camera_id": cfg.camera.index,
+        "timing_details": timing_details,
+        "photo": photo_b64
+    }
+
+    # 5. Send to the other person in background with HMAC signature
+    import hmac
+    import hashlib
+    import time
+    import random
+
+    def generate_hmac_signature(p: dict, secret: str) -> str:
+        clean_p = {k: v for k, v in p.items() if k != 'signature'}
+        payload_str = json.dumps(clean_p, sort_keys=True).encode('utf-8')
+        return hmac.new(secret.encode('utf-8'), payload_str, hashlib.sha256).hexdigest()
+
+    hmac_secret = getattr(cfg.webhook, "hmac_secret", "your-secure-hmac-secret-key-change-in-production")
+    payload['signature'] = generate_hmac_signature(payload, hmac_secret)
+
+    def send_with_retry(dest_url: str, post_payload: dict, max_retries: int = 3):
+        for attempt in range(max_retries):
             try:
-                event = q.get_nowait()
-                await websocket.send_json(event)
-            except queue.Empty:
-                await asyncio.sleep(0.05)
-                if time.time() - last_ping > 2.0:
-                    await websocket.send_json({"type": "ping", "ts": datetime.now().isoformat()})
-                    last_ping = time.time()
-    except WebSocketDisconnect:
-        logger.info("WebSocket client disconnected.")
-    finally:
-        runner.unsubscribe_events(q)
+                response = requests.post(dest_url, json=post_payload, timeout=5)
+                if response.status_code == 200:
+                    logger.info(f"Successfully sent data to {dest_url}")
+                    return True
+                else:
+                    logger.warning(f"Non-200 response from {dest_url}: {response.status_code}")
+            except Exception as e:
+                logger.error(f"Attempt {attempt + 1} failed: {e}")
 
+            if attempt < max_retries - 1:
+                delay = (2 ** attempt) + random.uniform(0, 1)
+                logger.info(f"Retrying in {delay:.2f} seconds...")
+                time.sleep(delay)
 
+        logger.error(f"Failed to send data after {max_retries} attempts")
+        return False
 
+    def post_data():
+        try:
+            send_with_retry(url, payload)
+        except Exception as e:
+            logger.error(f"Failed to deliver data to {url}: {e}")
 
+    background_tasks.add_task(post_data)
+    return {"status": "success", "message": f"Data dispatched to {url}"}
+@app.post("/api/webhook")
+async def webhook_handler(
+    request: Request,
+    background_tasks: BackgroundTasks
+):
+    """
+    Webhook endpoint for receiving external events/notifications from partners or systems.
+    Uses BackgroundTasks to handle data processing asynchronously.
+    """
+    # Parse the incoming JSON payload
+    try:
+        payload = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    # Optional: Extract target_url from payload if needed
+    target_url = payload.get("target_url")
+
+    # Background processing of webhook data
+    def process_webhook_data():
+        """Process the webhook payload asynchronously."""
+        try:
+            # Log incoming webhook data
+            logger.info(f"Processing webhook data: {json.dumps(payload, indent=2)}")
+
+            # Add custom processing logic here
+            # Example: validate payload structure, update database, trigger notifications, etc.
+            # For now, we just log the receipt and perform basic validation
+
+            # Extract person_id from payload if present
+            person_id = payload.get("person_id")
+            if person_id:
+                logger.info(f"Webhook contains person_id: {person_id}")
+                # Additional logic could be added here to fetch person details
+
+            # Log any additional fields in the payload
+            additional_fields = {k: v for k, v in payload.items() if k not in ["person_id", "target_url"]}
+            if additional_fields:
+                logger.info(f"Additional webhook fields: {additional_fields}")
+
+        except Exception as e:
+            logger.error(f"Error processing webhook data: {e}")
+
+    # Schedule background processing
+    background_tasks.add_task(process_webhook_data)
+
+    return {
+        "status": "success",
+        "message": "Webhook received and processing started",
+        "timestamp": datetime.now().isoformat() + "Z"
+    }
+@app.get("/api/external/verification/{person_id}")
+def get_verification_payload(person_id: str):
+    """
+    The other person calls this endpoint to get ID, Name, Photo, Camera ID, and Timings.
+    """
+    person = db.get_person(person_id)
+    if not person:
+        raise HTTPException(status_code=404, detail="Person not found")
+
+    with db._connect() as conn:
+        att = conn.cursor().execute(
+            "SELECT date, first_in, last_seen, source FROM attendance WHERE person_id = ? ORDER BY date DESC LIMIT 1",
+            (person_id,)
+        ).fetchone()
+
+    # Get photo
+    photo_b64 = None
+    if runner and hasattr(runner, "_last_frame") and runner._last_frame is not None:
+        _, buf = cv2.imencode(".jpg", runner._last_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+        photo_b64 = f"data:image/jpeg;base64,{base64.b64encode(buf).decode('utf-8')}"
+
+    return {
+        "id": person.id,
+        "name": person.name,
+        "camera_id": cfg.camera.index,
+        "timing_details": {
+            "date": att["date"] if att else None,
+            "first_in": att["first_in"] if att else None,
+            "last_seen": att["last_seen"] if att else None,
+            "source": att["source"] if att else "camera"
+        },
+        "photo": photo_b64
+    }
 # --- Database & Storage Control Endpoints ---
-
 @app.get("/api/people/{person_id}/embeddings", dependencies=[Depends(verify_admin_token)])
 def get_person_embeddings(person_id: str):
     """Retrieve all embedding vector samples and dimensionality stats for a person."""
@@ -885,7 +983,7 @@ def get_person_embeddings(person_id: str):
 
         rows = cursor.execute(
             "SELECT id, vector, quality, created_at FROM embedding WHERE person_id = ? ORDER BY created_at DESC",
-            (person_id,),
+            (person_id,)
         ).fetchall()
 
         samples = []
@@ -926,16 +1024,12 @@ def get_person_embeddings(person_id: str):
             "samples": samples,
             "similarity_matrix": intra_sims,
         }
-
-
 @app.delete("/api/people/{person_id}/embeddings", dependencies=[Depends(verify_admin_token)])
 def clear_person_embeddings(person_id: str):
     """Clear face embeddings for a specific person."""
     deleted = db.clear_embeddings(person_id)
     runner.gallery.remove(person_id)
     return {"message": f"Cleared {deleted} embeddings for {person_id}", "deleted": deleted}
-
-
 @app.delete("/api/database/embeddings", dependencies=[Depends(verify_admin_token)])
 def clear_all_embeddings():
     """Clear ALL face embeddings in database and in memory."""
@@ -948,22 +1042,16 @@ def clear_all_embeddings():
     if hasattr(runner, "liveness_engine") and runner.liveness_engine:
         runner.liveness_engine.reset()
     return {"message": f"Cleared all {deleted} face embeddings", "deleted": deleted}
-
-
 @app.delete("/api/database/attendance", dependencies=[Depends(verify_admin_token)])
 def clear_attendance_records():
     """Clear all attendance records."""
     deleted = db.clear_attendance()
     return {"message": f"Cleared {deleted} attendance records", "deleted": deleted}
-
-
 @app.delete("/api/database/events", dependencies=[Depends(verify_admin_token)])
 def clear_event_logs():
     """Clear all event logs."""
     deleted = db.clear_events()
     return {"message": f"Cleared {deleted} event logs", "deleted": deleted}
-
-
 @app.post("/api/database/reset", dependencies=[Depends(verify_admin_token)])
 async def reset_database(request: Request):
     """Factory reset: clear all people, embeddings, attendance, and events. Requires 'WIPE_ALL' confirmation."""
@@ -983,12 +1071,9 @@ async def reset_database(request: Request):
     if hasattr(runner, "liveness_engine") and runner.liveness_engine:
         runner.liveness_engine.reset()
     return {"message": "Factory reset complete: all records cleared"}
-
-
 # --- SPA static files & client-side routing ---
 if (dist_dir / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
-
 @app.get("/{full_path:path}")
 def serve_spa_route(full_path: str):
     target = dist_dir / full_path
