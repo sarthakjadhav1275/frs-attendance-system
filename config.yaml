@@ -13,7 +13,7 @@ camera:
   index: 0 # webcam index (0=default webcam)
   width: 640
   height: 480
-  fps: 60
+  fps: 30
   auto_start: false         # require manual switch to activate camera (privacy-safe)
 
 # --- Quality gate (calibrate in E3) ----------------------------------------

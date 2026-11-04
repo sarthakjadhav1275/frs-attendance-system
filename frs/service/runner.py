@@ -157,6 +157,10 @@ class Runner:
                 if self.cap is not None and self.cap.isOpened():
                     self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.cfg.camera.width)
                     self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.cfg.camera.height)
+                    try:
+                        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+                    except Exception:
+                        pass
                     logger.info("Camera initialized on index %s.", cam_idx)
                 else:
                     logger.warning("Camera index %s could not be opened.", cam_idx)
@@ -176,29 +180,22 @@ class Runner:
         return True
 
     def get_available_cameras(self) -> list[dict[str, Any]]:
-        """Detect available camera devices on the host."""
+        """Detect available camera devices safely without probing unattached indices."""
         if hasattr(self, "_cached_cameras") and self._cached_cameras:
             return self._cached_cameras
 
-        devices = []
-        for i in range(4):
-            try:
-                cap = cv2.VideoCapture(i)
-                if cap.isOpened():
-                    cap.release()
-                    label = f"Camera {i}"
-                    if i == 0:
-                        label += " (Default)"
-                    devices.append({"index": i, "label": label})
-            except Exception:
-                pass
+        active_idx = self.cfg.camera.index
+        if isinstance(active_idx, str) and active_idx.isdigit():
+            active_idx = int(active_idx)
 
-        if not devices:
-            devices = [
-                {"index": 0, "label": "Camera 0 (Default)"},
-                {"index": 1, "label": "Camera 1"},
-                {"index": 2, "label": "Camera 2"},
-            ]
+        # Primary default camera 0
+        devices = [
+            {"index": 0, "label": "Camera 0 (Default)"}
+        ]
+        # Include configured active index if different from 0
+        if active_idx != 0:
+            devices.append({"index": active_idx, "label": f"Camera {active_idx}"})
+
         self._cached_cameras = devices
         return devices
 
@@ -366,7 +363,10 @@ class Runner:
         self.running = True
         logger.info("Runner thread started.")
 
-        fps_delay = 1.0 / max(float(self.cfg.camera.fps), 1.0)
+        fps_target = max(1.0, min(float(self.cfg.camera.fps), 30.0))
+        fps_delay = 1.0 / fps_target
+        consecutive_failures = 0
+
         while self.running:
             frame = None
             with self._cam_lock:
@@ -375,8 +375,20 @@ class Runner:
                         ok, f = self.cap.read()
                         if ok and f is not None:
                             frame = f
+                            consecutive_failures = 0
+                        else:
+                            consecutive_failures += 1
                     except Exception as exc:
                         logger.warning("Error reading from camera: %s", exc)
+                        consecutive_failures += 1
+
+            if consecutive_failures >= 30 and self.running:
+                logger.warning("Camera read stalled (%d consecutive failures). Attempting auto-reconnect...", consecutive_failures)
+                consecutive_failures = 0
+                try:
+                    self._initialize_camera()
+                except Exception as rec_err:
+                    logger.error("Auto-recovery reconnect failed: %s", rec_err)
 
             if frame is None:
                 time.sleep(0.05)
