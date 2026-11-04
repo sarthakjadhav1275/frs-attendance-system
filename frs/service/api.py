@@ -874,6 +874,60 @@ async def websocket_events(websocket: WebSocket):
 
 # --- Database & Storage Control Endpoints ---
 
+@app.get("/api/people/{person_id}/embeddings", dependencies=[Depends(verify_admin_token)])
+def get_person_embeddings(person_id: str):
+    """Retrieve all embedding vector samples and dimensionality stats for a person."""
+    with db._connect() as conn:
+        cursor = conn.cursor()
+        person = cursor.execute("SELECT id, name, role FROM person WHERE id = ?", (person_id,)).fetchone()
+        if not person:
+            raise HTTPException(status_code=404, detail="Person not found")
+
+        rows = cursor.execute(
+            "SELECT id, vector, quality, created_at FROM embedding WHERE person_id = ? ORDER BY created_at DESC",
+            (person_id,),
+        ).fetchall()
+
+        samples = []
+        raw_vecs = []
+        for r in rows:
+            vec = np.frombuffer(r["vector"], dtype=np.float32)
+            raw_vecs.append(vec)
+            norm = float(np.linalg.norm(vec))
+            samples.append({
+                "id": r["id"],
+                "created_at": r["created_at"],
+                "quality": float(r["quality"] or 0),
+                "norm": round(norm, 5),
+                "dimensions": len(vec),
+                "stats": {
+                    "min": round(float(vec.min()), 5),
+                    "max": round(float(vec.max()), 5),
+                    "mean": round(float(vec.mean()), 5),
+                    "std": round(float(vec.std()), 5),
+                },
+                "preview_16d": [round(float(x), 4) for x in vec[:16]],
+                "vector_512d": [round(float(x), 5) for x in vec.tolist()],
+            })
+
+        intra_sims = []
+        if len(raw_vecs) > 1:
+            for i in range(len(raw_vecs)):
+                row_sim = []
+                for j in range(len(raw_vecs)):
+                    row_sim.append(round(float(np.dot(raw_vecs[i], raw_vecs[j])), 4))
+                intra_sims.append(row_sim)
+
+        return {
+            "person_id": person_id,
+            "name": person["name"],
+            "role": person["role"],
+            "count": len(samples),
+            "samples": samples,
+            "similarity_matrix": intra_sims,
+        }
+
+
 @app.delete("/api/people/{person_id}/embeddings", dependencies=[Depends(verify_admin_token)])
 def clear_person_embeddings(person_id: str):
     """Clear face embeddings for a specific person."""

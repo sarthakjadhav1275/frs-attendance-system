@@ -14,7 +14,13 @@ import {
   ShieldCheck,
   RefreshCw,
   Power,
-  Image as ImageIcon
+  Image as ImageIcon,
+  Eye,
+  Copy,
+  Check,
+  Layers,
+  ChevronDown,
+  ChevronUp
 } from "lucide-react";
 
 export default function People() {
@@ -56,6 +62,34 @@ export default function People() {
     } finally {
       setAuditLoading(false);
     }
+  };
+
+  // Vector Inspector modal state
+  const [inspectPerson, setInspectPerson] = useState<PersonItem | null>(null);
+  const [inspectData, setInspectData] = useState<any | null>(null);
+  const [inspectLoading, setInspectLoading] = useState<boolean>(false);
+  const [expandedVectorId, setExpandedVectorId] = useState<number | null>(null);
+  const [copiedId, setCopiedId] = useState<number | null>(null);
+
+  const openInspector = async (p: PersonItem) => {
+    setInspectPerson(p);
+    setInspectLoading(true);
+    setInspectData(null);
+    setExpandedVectorId(null);
+    try {
+      const res = await api.getPersonEmbeddings(p.id);
+      setInspectData(res);
+    } catch (err) {
+      console.error("Failed to load embeddings:", err);
+    } finally {
+      setInspectLoading(false);
+    }
+  };
+
+  const handleCopyVector = (id: number, vector: number[]) => {
+    navigator.clipboard.writeText(JSON.stringify(vector));
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
   };
 
   const loadPeople = async () => {
@@ -354,6 +388,16 @@ export default function People() {
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
+                          {count > 0 && (
+                            <button
+                              onClick={() => openInspector(p)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono font-medium bg-[#06b6d4]/10 hover:bg-[#06b6d4]/20 text-[#06b6d4] border border-[#06b6d4]/30 transition-colors cursor-pointer"
+                              title="Inspect 512-d Biometric Vectors"
+                            >
+                              <Eye className="w-3 h-3" />
+                              <span>Vectors</span>
+                            </button>
+                          )}
                           <button
                             onClick={() => openEnrollment(p)}
                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono font-medium bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
@@ -871,6 +915,253 @@ export default function People() {
                 className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
               >
                 Close Audit
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL 4: 512-d Biometric Vector Inspector */}
+      {inspectPerson && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
+          <div className="bg-[#12141c] border border-[#1d2230] rounded-xl max-w-3xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/20 flex items-center justify-center text-[#06b6d4]">
+                  <Layers className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-semibold text-[#f3f4f8] flex items-center gap-2">
+                    <span>Biometric Embeddings Inspector: {inspectPerson.name}</span>
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#181b24] border border-[#2a3144] text-[#9aa3b8]">
+                      {inspectPerson.id}
+                    </span>
+                  </h3>
+                  <p className="text-[11px] text-[#5c657a]">
+                    InsightFace ArcFace 512-dimensional L2-normalized hyperspherical feature vectors.
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => setInspectPerson(null)}
+                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Architecture Metadata Badges */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Vector Dimensions</div>
+                <div className="text-sm font-mono font-bold text-[#06b6d4] mt-0.5">512 Floats</div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">L2 Unit Norm</div>
+                <div className="text-sm font-mono font-bold text-[#00e599] mt-0.5">||v|| ≈ 1.000</div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Samples Stored</div>
+                <div className="text-sm font-mono font-bold text-[#f3f4f8] mt-0.5">
+                  {inspectData?.count || 0} Registered
+                </div>
+              </div>
+              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
+                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Match Metric</div>
+                <div className="text-sm font-mono font-bold text-[#8b5cf6] mt-0.5">Cosine Dot Product</div>
+              </div>
+            </div>
+
+            {inspectLoading ? (
+              <div className="py-12 text-center text-[#5c657a]">
+                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#06b6d4]" />
+                <p className="text-xs font-mono">Loading 512-d feature vectors from SQLite database...</p>
+              </div>
+            ) : !inspectData || inspectData.samples.length === 0 ? (
+              <div className="py-8 text-center text-[#5c657a]">
+                <p className="text-xs">No biometric embeddings enrolled yet for this identity.</p>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                {/* Sample Vector Cards */}
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-[#f3f4f8] flex items-center justify-between">
+                    <span>Enrolled Vector Samples ({inspectData.samples.length})</span>
+                    <span className="text-[10px] font-mono text-[#5c657a]">Sorted by latest captured</span>
+                  </div>
+
+                  {inspectData.samples.map((s: any, idx: number) => {
+                    const isExpanded = expandedVectorId === s.id;
+                    const isCopied = copiedId === s.id;
+
+                    return (
+                      <div
+                        key={s.id}
+                        className="bg-[#0c0e14] border border-[#1d2230] hover:border-[#2a3144] rounded-xl p-3.5 space-y-2.5 transition-colors"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span className="w-5 h-5 rounded-md bg-[#181b24] text-[#06b6d4] border border-[#2a3144] flex items-center justify-center font-mono text-xs font-bold">
+                              #{idx + 1}
+                            </span>
+                            <span className="text-xs font-mono text-[#f3f4f8]">Vector Sample ID: {s.id}</span>
+                            <span className="text-[10px] font-mono text-[#5c657a]">
+                              {s.created_at ? s.created_at.split(".")[0].replace("T", " ") : "Recently captured"}
+                            </span>
+                          </div>
+
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/20">
+                              Norm: {s.norm}
+                            </span>
+                            <button
+                              onClick={() => handleCopyVector(s.id, s.vector_512d)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-[#181b24] hover:bg-[#202532] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
+                              title="Copy complete 512-d array as JSON"
+                            >
+                              {isCopied ? <Check className="w-3 h-3 text-[#00e599]" /> : <Copy className="w-3 h-3" />}
+                              <span>{isCopied ? "Copied" : "Copy JSON"}</span>
+                            </button>
+                            <button
+                              onClick={() => setExpandedVectorId(isExpanded ? null : s.id)}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-[#181b24] hover:bg-[#202532] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
+                            >
+                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                              <span>{isExpanded ? "Collapse" : "Full 512-d"}</span>
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Vector Dimensional Stats */}
+                        <div className="flex flex-wrap gap-3 text-[10px] font-mono text-[#5c657a]">
+                          <span>Min: <strong className="text-[#9aa3b8]">{s.stats.min}</strong></span>
+                          <span>Max: <strong className="text-[#9aa3b8]">{s.stats.max}</strong></span>
+                          <span>Mean: <strong className="text-[#9aa3b8]">{s.stats.mean}</strong></span>
+                          <span>Std: <strong className="text-[#9aa3b8]">{s.stats.std}</strong></span>
+                        </div>
+
+                        {/* Visual Sparkline Distribution */}
+                        <div className="space-y-1">
+                          <div className="text-[9px] font-mono text-[#5c657a] flex justify-between">
+                            <span>Dimension 0</span>
+                            <span>Weight Density (512 dimensions)</span>
+                            <span>Dimension 511</span>
+                          </div>
+                          <div className="h-6 w-full bg-[#07080c] rounded border border-[#1d2230] p-0.5 flex items-center gap-[1px] overflow-hidden">
+                            {s.vector_512d.slice(0, 128).map((val: number, vIdx: number) => {
+                              const heightPct = Math.min(100, Math.max(10, Math.abs(val) * 600));
+                              const isPositive = val >= 0;
+                              return (
+                                <div
+                                  key={vIdx}
+                                  title={`Dim ${vIdx * 4}: ${val}`}
+                                  style={{ height: `${heightPct}%` }}
+                                  className={`flex-1 rounded-[0.5px] ${
+                                    isPositive ? "bg-[#06b6d4]/80" : "bg-[#8b5cf6]/80"
+                                  }`}
+                                />
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Numerical Preview */}
+                        <div className="bg-[#07080c] rounded-lg p-2 border border-[#181b24] font-mono text-[10px] text-[#9aa3b8] leading-relaxed">
+                          <span className="text-[#5c657a] block mb-1">Preview (Dimensions 0–15):</span>
+                          <span className="text-[#06b6d4]">
+                            [{s.preview_16d.join(", ")}, …]
+                          </span>
+                        </div>
+
+                        {/* Full 512-d Expanded View */}
+                        {isExpanded && (
+                          <div className="bg-[#07080c] rounded-lg p-2.5 border border-[#2a3144] font-mono text-[9px] text-[#9aa3b8] max-h-48 overflow-y-auto space-y-1">
+                            <span className="text-[#5c657a] block mb-1">Full 512-dimensional float32 vector:</span>
+                            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
+                              {s.vector_512d.map((val: number, dIdx: number) => (
+                                <div
+                                  key={dIdx}
+                                  className={`px-1 py-0.5 rounded text-center ${
+                                    val >= 0 ? "bg-[#06b6d4]/10 text-[#06b6d4]" : "bg-[#8b5cf6]/10 text-[#a78bfa]"
+                                  }`}
+                                >
+                                  <span className="text-[#5c657a] text-[8px] mr-1">{dIdx}:</span>
+                                  {val}
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Intra-Sample Consistency Matrix */}
+                {inspectData.similarity_matrix && inspectData.similarity_matrix.length > 1 && (
+                  <div className="bg-[#0c0e14] border border-[#1d2230] rounded-xl p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <h4 className="text-xs font-semibold text-[#f3f4f8]">
+                        Intra-Sample Cosine Repeatability Matrix
+                      </h4>
+                      <span className="text-[10px] font-mono text-[#00e599]">
+                        Repeatability across angles
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#5c657a]">
+                      Pairwise cosine similarities (v_i · v_j) between face angles enrolled for {inspectPerson.name}. Values &gt; 0.85 indicate excellent facial biometric stability.
+                    </p>
+
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-center border-collapse text-xs font-mono">
+                        <thead>
+                          <tr className="border-b border-[#1d2230] text-[#5c657a] text-[10px]">
+                            <th className="py-1 px-2 text-left">Sample</th>
+                            {inspectData.similarity_matrix.map((_: any, i: number) => (
+                              <th key={i} className="py-1 px-2">#{i + 1}</th>
+                            ))}
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#181b24]">
+                          {inspectData.similarity_matrix.map((row: number[], i: number) => (
+                            <tr key={i} className="hover:bg-[#181b24]/50">
+                              <td className="py-1 px-2 text-left font-bold text-[#f3f4f8]">#{i + 1}</td>
+                              {row.map((sim: number, j: number) => {
+                                const isSelf = i === j;
+                                const isHigh = sim >= 0.85;
+                                return (
+                                  <td
+                                    key={j}
+                                    className={`py-1 px-2 tabular-nums ${
+                                      isSelf 
+                                        ? "text-[#5c657a]" 
+                                        : isHigh 
+                                        ? "text-[#00e599] font-bold" 
+                                        : "text-[#eab308]"
+                                    }`}
+                                  >
+                                    {isSelf ? "1.000" : sim.toFixed(4)}
+                                  </td>
+                                );
+                              })}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Footer */}
+            <div className="pt-2 flex justify-end">
+              <button
+                onClick={() => setInspectPerson(null)}
+                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
+              >
+                Close Inspector
               </button>
             </div>
           </div>

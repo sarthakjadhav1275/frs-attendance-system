@@ -259,6 +259,27 @@ class ApiClient {
     return res.data;
   }
 
+  async getPersonEmbeddings(personId: string): Promise<{
+    person_id: string;
+    name: string;
+    role: string;
+    count: number;
+    samples: Array<{
+      id: number;
+      created_at: string;
+      quality: number;
+      norm: number;
+      dimensions: number;
+      stats: { min: number; max: number; mean: number; std: number };
+      preview_16d: number[];
+      vector_512d: number[];
+    }>;
+    similarity_matrix: number[][];
+  }> {
+    const res = await this.client.get(`/people/${personId}/embeddings`);
+    return res.data;
+  }
+
   async toggleCamera(active?: boolean): Promise<{ active: boolean; message: string }> {
     const res = await this.client.post("/camera/toggle", active !== undefined ? { active } : {});
     return res.data;

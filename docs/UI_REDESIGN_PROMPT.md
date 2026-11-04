@@ -375,3 +375,4 @@ A redesign following this specification is complete when:
 4. The Attendance page renders the 4 KPI cards, SVG hourly histogram, 7-day trend bars, quick filters, and CSV export.
 5. Voice announcements speak audibly upon face recognition events and mute properly when toggled.
 6. Responsive design functions seamlessly across desktop (1920x1080), laptop (1366x768), and tablet viewports.
+
