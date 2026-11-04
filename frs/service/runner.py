@@ -180,7 +180,7 @@ class Runner:
         return True
 
     def get_available_cameras(self) -> list[dict[str, Any]]:
-        """Detect available camera devices safely without probing unattached indices."""
+        """Detect available camera devices safely."""
         if hasattr(self, "_cached_cameras") and self._cached_cameras:
             return self._cached_cameras
 
@@ -188,12 +188,11 @@ class Runner:
         if isinstance(active_idx, str) and active_idx.isdigit():
             active_idx = int(active_idx)
 
-        # Primary default camera 0
         devices = [
-            {"index": 0, "label": "Camera 0 (Default)"}
+            {"index": 0, "label": "Camera 0 (Default)"},
+            {"index": 2, "label": "Camera 2 (Secondary / RGB)"},
         ]
-        # Include configured active index if different from 0
-        if active_idx != 0:
+        if active_idx not in (0, 2):
             devices.append({"index": active_idx, "label": f"Camera {active_idx}"})
 
         self._cached_cameras = devices
