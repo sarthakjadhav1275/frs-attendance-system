@@ -10,7 +10,7 @@ model:
 
 # --- Camera ----------------------------------------------------------------
 camera:
-  index: 0 # webcam index (0=default webcam)
+  index: 0 # webcam index (1=1080P Web Camera, 0=HP TrueVision)
   width: 640
   height: 480
   fps: 30

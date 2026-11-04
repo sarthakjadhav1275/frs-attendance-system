@@ -189,10 +189,10 @@ class Runner:
             active_idx = int(active_idx)
 
         devices = [
-            {"index": 0, "label": "Camera 0 (Default)"},
-            {"index": 2, "label": "Camera 2 (Secondary / RGB)"},
+            {"index": 1, "label": "Camera 1: 1080P Web Camera (USB)"},
+            {"index": 0, "label": "Camera 0: HP TrueVision HD Camera (Built-in)"},
         ]
-        if active_idx not in (0, 2):
+        if active_idx not in (0, 1):
             devices.append({"index": active_idx, "label": f"Camera {active_idx}"})
 
         self._cached_cameras = devices
