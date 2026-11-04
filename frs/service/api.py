@@ -760,6 +760,64 @@ def toggle_camera(payload: Optional[dict] = Body(default=None)):
         "active": active,
         "message": "Camera hardware activated" if active else "Camera entered standby mode",
     }
+def generate_frames(raw: bool = False):
+    """Generate MJPEG frames from the runner thread's latest frame."""
+    placeholder_frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    cv2.putText(placeholder_frame, "Camera Standby (Powered Off)", (110, 230),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 190, 205), 2)
+    cv2.putText(placeholder_frame, "Switch camera on to begin vision inference", (100, 270),
+                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 110, 130), 1)
+    _, placeholder_buf = cv2.imencode(".jpg", placeholder_frame)
+    placeholder_bytes = placeholder_buf.tobytes()
+
+    while True:
+        if runner.is_camera_active():
+            frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
+            if frame is not None:
+                ret, buffer = cv2.imencode(".jpg", frame)
+                frame_bytes = buffer.tobytes() if ret else placeholder_bytes
+            else:
+                frame_bytes = placeholder_bytes
+        else:
+            frame_bytes = placeholder_bytes
+
+        yield (b"--frame\r\n"
+               b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n\r\n")
+        time.sleep(1.0 / max(float(cfg.camera.fps), 1.0))
+
+
+@app.get("/api/video")
+def video_feed(raw: bool = False):
+    """MJPEG video stream endpoint. Set raw=true for clean unannotated frame (e.g. for enrollment preview)."""
+    return StreamingResponse(
+        generate_frames(raw=raw),
+        media_type="multipart/x-mixed-replace; boundary=frame",
+    )
+
+
+@app.websocket("/ws/events")
+async def websocket_events(websocket: WebSocket):
+    """WebSocket endpoint for streaming live events and prompts."""
+    await websocket.accept()
+    q = runner.subscribe_events()
+    try:
+        # Send initial door state
+        await websocket.send_json({"type": "door", "state": runner.door.state})
+        last_ping = time.time()
+        while True:
+            try:
+                event = q.get_nowait()
+                await websocket.send_json(event)
+            except queue.Empty:
+                await asyncio.sleep(0.05)
+                if time.time() - last_ping > 2.0:
+                    await websocket.send_json({"type": "ping", "ts": datetime.now().isoformat()})
+                    last_ping = time.time()
+    except WebSocketDisconnect:
+        logger.info("WebSocket client disconnected.")
+    finally:
+        runner.unsubscribe_events(q)
+
 def _get_or_generate_verification_photo(person, timing_details: dict, custom_photo: Optional[str] = None) -> str:
     """Acquire verification photo:
     1. Returns custom base64 image if provided in request body.

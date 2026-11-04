@@ -309,3 +309,12 @@ def test_dispatch_success_and_verification_endpoint():
         assert "timing_details" in vdata
     finally:
         db.remove_person("dispatch_test_p")
+
+
+def test_video_feed_endpoint():
+    """Test /api/video returns 200 with multipart/x-mixed-replace boundary=frame."""
+    with client.stream("GET", "/api/video") as response:
+        assert response.status_code == 200
+        assert "multipart/x-mixed-replace" in response.headers.get("content-type", "")
+        chunk = next(response.iter_bytes())
+        assert len(chunk) > 0

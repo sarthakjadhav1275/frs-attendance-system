@@ -141,3 +141,4 @@ if __name__ == "__main__":
     print(f"  Custom Photo Dispatch   : {'[PASSED]' if ok3 else '[FAILED]'}")
     print(f"  Results Directory       : results/")
     print("=" * 65 + "\n")
+
