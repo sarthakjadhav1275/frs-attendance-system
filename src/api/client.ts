@@ -1,10 +1,14 @@
 import axios, { AxiosInstance } from "axios";
 
 const getApiBase = () => {
-  if (typeof window !== "undefined" && (window.location.port === "8000" || window.location.port === "")) {
-    return "/api";
+  if (typeof window !== "undefined") {
+    if (window.location.port === "8000" || window.location.port === "") {
+      return "/api";
+    }
+    const host = window.location.hostname || "localhost";
+    return `http://${host}:8000/api`;
   }
-  return "http://127.0.0.1:8000/api";
+  return "http://localhost:8000/api";
 };
 
 export interface PersonItem {
@@ -293,7 +297,7 @@ class ApiClient {
     const ws = window.location.protocol === "https:" ? "wss" : "ws";
     const host = (window.location.port === "8000" || window.location.port === "")
       ? window.location.host
-      : "127.0.0.1:8000";
+      : `${window.location.hostname || "localhost"}:8000`;
     return `${ws}://${host}/ws/events`;
   }
 }

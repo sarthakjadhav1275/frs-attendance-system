@@ -514,7 +514,7 @@ export default function Live() {
               <>
                 <img
                   key={videoTimestamp}
-                  src={api.getVideoUrl()}
+                  src={`${api.getVideoUrl()}${api.getVideoUrl().includes("?") ? "&" : "?"}t=${videoTimestamp}`}
                   alt="Live video feed"
                   className="w-full h-full object-contain"
                 />

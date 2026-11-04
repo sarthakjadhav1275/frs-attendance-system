@@ -767,31 +767,46 @@ def generate_frames(raw: bool = False):
                 cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 190, 205), 2)
     cv2.putText(placeholder_frame, "Switch camera on to begin vision inference", (100, 270),
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 110, 130), 1)
-    _, placeholder_buf = cv2.imencode(".jpg", placeholder_frame)
+    _, placeholder_buf = cv2.imencode(".jpg", placeholder_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
     placeholder_bytes = placeholder_buf.tobytes()
 
     while True:
-        if runner.is_camera_active():
-            frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
-            if frame is not None:
-                ret, buffer = cv2.imencode(".jpg", frame)
-                frame_bytes = buffer.tobytes() if ret else placeholder_bytes
+        try:
+            if runner.is_camera_active():
+                frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
+                if frame is not None:
+                    ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                    frame_bytes = buffer.tobytes() if ret else placeholder_bytes
+                else:
+                    frame_bytes = placeholder_bytes
             else:
                 frame_bytes = placeholder_bytes
-        else:
-            frame_bytes = placeholder_bytes
 
-        yield (b"--frame\r\n"
-               b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n\r\n")
+            header = (
+                b"--frame\r\n"
+                b"Content-Type: image/jpeg\r\n"
+                b"Content-Length: " + str(len(frame_bytes)).encode("ascii") + b"\r\n\r\n"
+            )
+            yield header + frame_bytes + b"\r\n"
+        except Exception as e:
+            logger.error("Error generating MJPEG frame: %s", e)
+            break
         time.sleep(1.0 / max(float(cfg.camera.fps), 1.0))
 
 
 @app.get("/api/video")
+@app.get("/api/video_feed")
 def video_feed(raw: bool = False):
     """MJPEG video stream endpoint. Set raw=true for clean unannotated frame (e.g. for enrollment preview)."""
     return StreamingResponse(
         generate_frames(raw=raw),
         media_type="multipart/x-mixed-replace; boundary=frame",
+        headers={
+            "Cache-Control": "no-cache, no-store, must-revalidate, pre-check=0, post-check=0, max-age=0",
+            "Pragma": "no-cache",
+            "Expires": "0",
+            "Access-Control-Allow-Origin": "*",
+        }
     )
 
 
