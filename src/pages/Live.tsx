@@ -15,7 +15,9 @@ import {
   KeyRound,
   ShieldCheck,
   Activity,
-  Power
+  Power,
+  Volume2,
+  VolumeX
 } from "lucide-react";
 import SimulatedGate from "../components/SimulatedGate";
 
@@ -53,6 +55,47 @@ export default function Live() {
   const [gateReason, setGateReason] = useState<string | null>(null);
   const [gateScore, setGateScore] = useState<number | null>(null);
   const gateTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+
+  // Voice Audio Feedback State
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => {
+    return localStorage.getItem("frs_voice_enabled") !== "false";
+  });
+  const lastSpokenRef = useRef<{ text: string; time: number }>({ text: "", time: 0 });
+
+  const speak = (phrase: string) => {
+    if (!voiceEnabled || typeof window === "undefined" || !window.speechSynthesis) return;
+    const now = Date.now();
+    // Debounce duplicate speech announcement within 3.5 seconds
+    if (now - lastSpokenRef.current.time < 3500 && lastSpokenRef.current.text === phrase) {
+      return;
+    }
+    lastSpokenRef.current = { text: phrase, time: now };
+
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(phrase);
+      utterance.rate = 1.05;
+      utterance.pitch = 1.0;
+      utterance.volume = 0.95;
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find(v => v.lang.startsWith("en") && !v.name.includes("Whisper"));
+      if (preferred) utterance.voice = preferred;
+      window.speechSynthesis.speak(utterance);
+    } catch (e) {
+      console.warn("Speech synthesis error:", e);
+    }
+  };
+
+  const toggleVoice = () => {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    localStorage.setItem("frs_voice_enabled", String(next));
+    if (next) {
+      speak("Voice announcements active.");
+    } else {
+      window.speechSynthesis?.cancel();
+    }
+  };
 
   const loadStats = () => {
     api.getStats().then((data) => {
@@ -117,6 +160,14 @@ export default function Live() {
               setGateScore(data.score ?? null);
               setGateReason("Biometric Feature Vector Matched");
 
+              // Spoken audio feedback
+              const personName = data.person || "Member";
+              if (mode === "entry") {
+                speak(`Access granted. Welcome, ${personName}.`);
+              } else {
+                speak(`Attendance marked for ${personName}.`);
+              }
+
               // Reset back to idle after door cycle (3.5s)
               gateTimeoutRef.current = setTimeout(() => {
                 setGateStatus("idle");
@@ -130,10 +181,15 @@ export default function Live() {
               let reasonText = "Identity Verification Failed";
               if (data.decision === "unknown" || !data.person) {
                 reasonText = "Unrecognized Face (Not Enrolled)";
+                speak("Access denied. Face not recognized.");
               } else if (data.liveness !== undefined && data.liveness < 0.5) {
                 reasonText = "Passive Liveness Spoof Challenge Failed";
+                speak("Liveness check failed. Please blink or turn face.");
               } else if (data.score !== undefined && data.score < 0.35) {
                 reasonText = "Confidence Below Minimum Cutoff Threshold";
+                speak("Access denied. Score below threshold.");
+              } else {
+                speak("Access denied. Verification failed.");
               }
               setGateReason(reasonText);
 
@@ -266,30 +322,46 @@ export default function Live() {
           </p>
         </div>
 
-        {/* Segmented Mode Selector */}
-        <div className="flex items-center bg-[#12141c] border border-[#1d2230] p-1 rounded-lg">
+        {/* Action Controls: Voice Feedback Toggle & Segmented Mode Selector */}
+        <div className="flex items-center gap-2">
           <button
-            onClick={() => handleToggleMode("attendance")}
-            disabled={switchingMode}
-            className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-colors cursor-pointer ${
-              mode === "attendance"
-                ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
-                : "text-[#9aa3b8] hover:text-[#f3f4f8]"
+            onClick={toggleVoice}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono font-medium border transition-all cursor-pointer ${
+              voiceEnabled 
+                ? "bg-[#00e599]/10 text-[#00e599] border-[#00e599]/30 hover:bg-[#00e599]/20" 
+                : "bg-[#181b24] text-[#5c657a] border-[#2a3144] hover:text-[#9aa3b8]"
             }`}
+            title={voiceEnabled ? "Mute Voice Announcements" : "Enable Voice Announcements"}
           >
-            Attendance Mode (τ=0.35)
+            {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-[#00e599]" /> : <VolumeX className="w-3.5 h-3.5" />}
+            <span>{voiceEnabled ? "Voice: Active" : "Voice: Muted"}</span>
           </button>
-          <button
-            onClick={() => handleToggleMode("entry")}
-            disabled={switchingMode}
-            className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-colors cursor-pointer ${
-              mode === "entry"
-                ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
-                : "text-[#9aa3b8] hover:text-[#f3f4f8]"
-            }`}
-          >
-            Entry Access Mode (τ=0.50)
-          </button>
+
+          {/* Segmented Mode Selector */}
+          <div className="flex items-center bg-[#12141c] border border-[#1d2230] p-1 rounded-lg">
+            <button
+              onClick={() => handleToggleMode("attendance")}
+              disabled={switchingMode}
+              className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-colors cursor-pointer ${
+                mode === "attendance"
+                  ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
+                  : "text-[#9aa3b8] hover:text-[#f3f4f8]"
+              }`}
+            >
+              Attendance Mode (τ=0.35)
+            </button>
+            <button
+              onClick={() => handleToggleMode("entry")}
+              disabled={switchingMode}
+              className={`px-3 py-1.5 rounded-md text-xs font-mono font-medium transition-colors cursor-pointer ${
+                mode === "entry"
+                  ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
+                  : "text-[#9aa3b8] hover:text-[#f3f4f8]"
+              }`}
+            >
+              Entry Access Mode (τ=0.50)
+            </button>
+          </div>
         </div>
       </div>
 
