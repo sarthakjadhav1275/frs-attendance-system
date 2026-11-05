@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FRS Studio - Banner Design Showcase</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&family=JetBrains+Mono:wght@400;600;700;800&family=Space+Grotesk:wght@500;700;900&display=swap" rel="stylesheet">
+  <style>
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+    body {
+      background: #030406;
+      color: #e2e8f0;
+      font-family: 'Inter', -apple-system, sans-serif;
+      padding: 40px 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 60px;
+    }
+    .header-nav {
+      max-width: 1920px;
+      width: 100%;
+      text-align: center;
+      margin-bottom: 20px;
+    }
+    .header-nav h1 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 32px;
+      letter-spacing: -0.03em;
+      color: #fff;
+    }
+    .header-nav p {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 14px;
+      color: #64748b;
+      margin-top: 8px;
+    }
+    .banner-wrapper {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      width: 100%;
+      max-width: 1920px;
+    }
+    .banner-meta {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      padding: 0 10px;
+    }
+    .banner-meta .title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 20px;
+      font-weight: 700;
+      color: #f1f5f9;
+    }
+    .banner-meta .tag {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      padding: 4px 12px;
+      border-radius: 999px;
+      color: #00e599;
+    }
+
+    /* Fixed Canvas Dimensions: 1920 x 720 */
+    .banner-canvas {
+      width: 1920px;
+      height: 720px;
+      min-width: 1920px;
+      min-height: 720px;
+      position: relative;
+      overflow: hidden;
+      border-radius: 12px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      box-shadow: 0 25px 60px -15px rgba(0, 0, 0, 0.8), 0 0 0 1px rgba(255, 255, 255, 0.04);
+    }
+
+    /* ========================================================
+       CONCEPT 1: KINETIC WIREFRAME & MONOSPACE BLUEPRINT
+       ======================================================== */
+    #banner-concept-1 {
+      background: #05070a;
+      color: #ffffff;
+    }
+    #banner-concept-1 .grid-bg {
+      position: absolute;
+      inset: 0;
+      background-image: 
+        linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+      background-size: 48px 48px;
+    }
+    #banner-concept-1 .ambient-glow {
+      position: absolute;
+      top: -200px;
+      right: 150px;
+      width: 700px;
+      height: 700px;
+      background: radial-gradient(circle, rgba(0, 229, 153, 0.12) 0%, rgba(56, 189, 248, 0.04) 45%, transparent 70%);
+      filter: blur(40px);
+      pointer-events: none;
+    }
+    #banner-concept-1 .top-bar {
+      position: absolute;
+      top: 48px;
+      left: 72px;
+      right: 72px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 13px;
+      letter-spacing: 0.1em;
+      color: #64748b;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      padding-bottom: 20px;
+    }
+    #banner-concept-1 .brand-badge {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      color: #f8fafc;
+      font-weight: 700;
+    }
+    #banner-concept-1 .brand-dot {
+      width: 8px;
+      height: 8px;
+      background: #00e599;
+      border-radius: 50%;
+      box-shadow: 0 0 12px #00e599;
+    }
+    #banner-concept-1 .content-core {
+      position: absolute;
+      top: 150px;
+      left: 72px;
+      width: 1100px;
+      z-index: 2;
+    }
+    #banner-concept-1 .sub-kicker {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 14px;
+      text-transform: uppercase;
+      letter-spacing: 0.25em;
+      color: #00e599;
+      margin-bottom: 18px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    #banner-concept-1 .hero-title {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 78px;
+      font-weight: 900;
+      line-height: 0.96;
+      letter-spacing: -0.04em;
+      text-transform: uppercase;
+      color: #ffffff;
+      margin-bottom: 28px;
+    }
+    #banner-concept-1 .hero-title span.dimmed {
+      color: #475569;
+    }
+    #banner-concept-1 .hero-desc {
+      font-size: 19px;
+      line-height: 1.6;
+      color: #94a3b8;
+      max-width: 760px;
+      font-weight: 400;
+      margin-bottom: 40px;
+    }
+    #banner-concept-1 .stats-row {
+      display: flex;
+      gap: 48px;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 28px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    #banner-concept-1 .stat-item .val {
+      font-size: 26px;
+      font-weight: 800;
+      color: #ffffff;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #banner-concept-1 .stat-item .val span.unit {
+      font-size: 14px;
+      color: #00e599;
+      font-weight: 600;
+    }
+    #banner-concept-1 .stat-item .lbl {
+      font-size: 11px;
+      text-transform: uppercase;
+      color: #64748b;
+      letter-spacing: 0.08em;
+      margin-top: 4px;
+    }
+    /* Wireframe HUD element on the right */
+    #banner-concept-1 .reticle-display {
+      position: absolute;
+      top: 120px;
+      right: 90px;
+      width: 500px;
+      height: 480px;
+      border: 1px dashed rgba(255, 255, 255, 0.12);
+      border-radius: 8px;
+      background: rgba(10, 15, 25, 0.4);
+      backdrop-filter: blur(10px);
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    #banner-concept-1 .reticle-svg {
+      width: 100%;
+      height: 320px;
+    }
+    #banner-concept-1 .reticle-footer {
+      display: flex;
+      justify-content: space-between;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #475569;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+      padding-top: 16px;
+    }
+
+    /* ========================================================
+       CONCEPT 2: SWISS MATRIX BRUTALISM
+       ======================================================== */
+    #banner-concept-2 {
+      background: #090a0f;
+      color: #f8fafc;
+    }
+    #banner-concept-2 .swiss-columns {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      grid-template-columns: 240px 1fr 480px;
+      border-top: 1px solid rgba(255, 255, 255, 0.1);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    #banner-concept-2 .col-left {
+      border-right: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 60px 36px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: #64748b;
+      letter-spacing: 0.12em;
+    }
+    #banner-concept-2 .col-center {
+      padding: 60px 64px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    #banner-concept-2 .col-right {
+      border-left: 1px solid rgba(255, 255, 255, 0.08);
+      background: rgba(255, 255, 255, 0.015);
+      padding: 60px 48px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    #banner-concept-2 .huge-title {
+      font-family: 'Inter', sans-serif;
+      font-size: 88px;
+      font-weight: 900;
+      line-height: 0.9;
+      letter-spacing: -0.06em;
+      text-transform: uppercase;
+      color: #ffffff;
+    }
+    #banner-concept-2 .huge-title .hightech {
+      background: linear-gradient(135deg, #ffffff 40%, #00e599 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    #banner-concept-2 .brutalist-tagline {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 15px;
+      color: #94a3b8;
+      line-height: 1.6;
+      max-width: 680px;
+    }
+    #banner-concept-2 .pill-cluster {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    #banner-concept-2 .pill {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 8px 14px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 4px;
+      background: #000;
+      color: #cbd5e1;
+    }
+    #banner-concept-2 .pill.active {
+      border-color: #00e599;
+      color: #00e599;
+      background: rgba(0, 229, 153, 0.05);
+    }
+    #banner-concept-2 .spec-box {
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      padding: 24px;
+      background: #030407;
+      border-radius: 4px;
+      font-family: 'JetBrains Mono', monospace;
+    }
+    #banner-concept-2 .spec-row {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      font-size: 12px;
+    }
+    #banner-concept-2 .spec-row:last-child {
+      margin-bottom: 0;
+    }
+    #banner-concept-2 .spec-key {
+      color: #64748b;
+    }
+    #banner-concept-2 .spec-val {
+      color: #ffffff;
+      font-weight: 700;
+    }
+
+    /* ========================================================
+       CONCEPT 3: MINIMALIST TECHNICAL HUD STUDIO
+       ======================================================== */
+    #banner-concept-3 {
+      background: radial-gradient(circle at 80% 30%, #0d1527 0%, #06080e 65%, #030406 100%);
+      color: #ffffff;
+    }
+    #banner-concept-3 .inner-frame {
+      position: absolute;
+      inset: 48px;
+      border: 1px solid rgba(56, 189, 248, 0.15);
+      border-radius: 8px;
+      padding: 48px 56px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    /* Corner HUD brackets */
+    #banner-concept-3 .corner-tl {
+      position: absolute;
+      top: -2px;
+      left: -2px;
+      width: 24px;
+      height: 24px;
+      border-top: 2px solid #38bdf8;
+      border-left: 2px solid #38bdf8;
+    }
+    #banner-concept-3 .corner-br {
+      position: absolute;
+      bottom: -2px;
+      right: -2px;
+      width: 24px;
+      height: 24px;
+      border-bottom: 2px solid #38bdf8;
+      border-right: 2px solid #38bdf8;
+    }
+    #banner-concept-3 .hud-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      letter-spacing: 0.15em;
+      color: #64748b;
+    }
+    #banner-concept-3 .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 16px;
+      background: rgba(56, 189, 248, 0.08);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      border-radius: 999px;
+      color: #38bdf8;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    #banner-concept-3 .status-radar {
+      width: 6px;
+      height: 6px;
+      background: #38bdf8;
+      border-radius: 50%;
+      box-shadow: 0 0 8px #38bdf8;
+    }
+    #banner-concept-3 .hud-mid {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    #banner-concept-3 .main-typography h2 {
+      font-family: 'Space Grotesk', sans-serif;
+      font-size: 82px;
+      font-weight: 900;
+      letter-spacing: -0.05em;
+      line-height: 0.95;
+      color: #ffffff;
+      margin-bottom: 20px;
+    }
+    #banner-concept-3 .main-typography h2 span.gradient {
+      background: linear-gradient(90deg, #38bdf8 0%, #00e599 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    #banner-concept-3 .main-typography p {
+      font-size: 18px;
+      color: #94a3b8;
+      max-width: 720px;
+      line-height: 1.6;
+    }
+    #banner-concept-3 .visual-target {
+      position: relative;
+      width: 420px;
+      height: 300px;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+    #banner-concept-3 .hud-bottom {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-top: 1px solid rgba(255, 255, 255, 0.08);
+      padding-top: 24px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      color: #64748b;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="header-nav">
+    <h1>FRS STUDIO — BANNER DESIGN COLLECTION</h1>
+    <p>1920 &times; 720 PX &bull; BOLD TYPOGRAPHY &bull; MINIMALIST WIREFRAME HUD &bull; PRODUCTION READY</p>
+  </div>
+
+  <!-- ==========================================
+       OPTION 1: KINETIC WIREFRAME BLUEPRINT
+       ========================================== -->
+  <div class="banner-wrapper">
+    <div class="banner-meta">
+      <div class="title">Concept 01 &mdash; Kinetic Wireframe Blueprint</div>
+      <div class="tag">STYLE: TECHNICAL MONOSPACE // DUAL-ACCENT</div>
+    </div>
+
+    <div class="banner-canvas" id="banner-concept-1">
+      <div class="grid-bg"></div>
+      <div class="ambient-glow"></div>
+
+      <div class="top-bar">
+        <div class="brand-badge">
+          <div class="brand-dot"></div>
+          <span>MEDIA VISION &bull; FRS STUDIO</span>
+        </div>
+        <div>SYS_STATUS: NOMINAL // ON-PREM EDGE INFERENCE</div>
+        <div>VERSION 1.0.4-LTS</div>
+      </div>
+
+      <div class="content-core">
+        <div class="sub-kicker">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#00e599" stroke-width="2.5"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+          Next-Gen Biometric Authentication
+        </div>
+        <div class="hero-title">
+          REAL-TIME FACE RECOGNITION <br>
+          <span class="dimmed">&amp; ACCESS GATEWAY.</span>
+        </div>
+        <p class="hero-desc">
+          High-precision 512-dimensional ArcFace vector embeddings, SCRFD sub-millisecond facial landmarking, and zero-cloud biometric attendance infrastructure.
+        </p>
+
+        <div class="stats-row">
+          <div class="stat-item">
+            <div class="val">&lt; 15<span class="unit">MS</span></div>
+            <div class="lbl">Inference Latency</div>
+          </div>
+          <div class="stat-item">
+            <div class="val">512<span class="unit">-D</span></div>
+            <div class="lbl">L2 Normal Vector</div>
+          </div>
+          <div class="stat-item">
+            <div class="val">99.8<span class="unit">%</span></div>
+            <div class="lbl">SCRFD Accuracy</div>
+          </div>
+          <div class="stat-item">
+            <div class="val">PASSIVE<span class="unit">+ACT</span></div>
+            <div class="lbl">Anti-Spoof Liveness</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right HUD Wireframe -->
+      <div class="reticle-display">
+        <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #00e599; display: flex; justify-content: space-between;">
+          <span>TARGET_ACQUISITION</span>
+          <span>LOCK_ON // 1080P</span>
+        </div>
+        
+        <svg class="reticle-svg" viewBox="0 0 400 300" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <!-- Outer framing corners -->
+          <path d="M 50 40 L 20 40 L 20 70" stroke="#00e599" stroke-width="2"/>
+          <path d="M 350 40 L 380 40 L 380 70" stroke="#00e599" stroke-width="2"/>
+          <path d="M 50 260 L 20 260 L 20 230" stroke="#00e599" stroke-width="2"/>
+          <path d="M 350 260 L 380 260 L 380 230" stroke="#00e599" stroke-width="2"/>
+          
+          <!-- Crosshair center -->
+          <circle cx="200" cy="150" r="80" stroke="rgba(255,255,255,0.08)" stroke-width="1" stroke-dasharray="4 4"/>
+          <circle cx="200" cy="150" r="4" fill="#00e599"/>
+          <line x1="200" y1="50" x2="200" y2="70" stroke="#00e599" stroke-width="1.5"/>
+          <line x1="200" y1="230" x2="200" y2="250" stroke="#00e599" stroke-width="1.5"/>
+          <line x1="100" y1="150" x2="120" y2="150" stroke="#00e599" stroke-width="1.5"/>
+          <line x1="280" y1="150" x2="300" y2="150" stroke="#00e599" stroke-width="1.5"/>
+          
+          <!-- Stylized Facial Mesh points -->
+          <polygon points="200,95 155,145 175,205 225,205 245,145" stroke="rgba(56, 189, 248, 0.4)" stroke-width="1.5" fill="rgba(56, 189, 248, 0.03)"/>
+          <circle cx="170" cy="135" r="5" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="230" cy="135" r="5" stroke="#38bdf8" stroke-width="1.5"/>
+          <circle cx="200" cy="165" r="3" fill="#00e599"/>
+          <line x1="180" y1="190" x2="220" y2="190" stroke="#00e599" stroke-width="2"/>
+          
+          <!-- Coordinates telemetry -->
+          <text x="35" y="275" fill="#64748b" font-family="JetBrains Mono" font-size="10">FOV: 84&deg; // YAW: +0.2&deg;</text>
+          <text x="240" y="275" fill="#00e599" font-family="JetBrains Mono" font-size="10">MATCH_CONF: 98.42%</text>
+        </svg>
+
+        <div class="reticle-footer">
+          <span>EDGE ENGINE: ONNX RUNTIME</span>
+          <span>GPU: GTX 1650 ACCELERATED</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       OPTION 2: SWISS MATRIX BRUTALISM
+       ========================================== -->
+  <div class="banner-wrapper">
+    <div class="banner-meta">
+      <div class="title">Concept 02 &mdash; Swiss Matrix Brutalism</div>
+      <div class="tag">STYLE: MASSIVE TYPE // STRUCTURAL GRID</div>
+    </div>
+
+    <div class="banner-canvas" id="banner-concept-2">
+      <div class="swiss-columns">
+        
+        <!-- Left Column: Architectural Metas -->
+        <div class="col-left">
+          <div>
+            <div style="font-weight: 800; color: #fff; font-size: 14px; margin-bottom: 6px;">[01] SPEC</div>
+            <div>AUTONOMOUS<br>ATTENDANCE<br>&amp; ACCESS CTRL</div>
+          </div>
+          <div>
+            <div style="font-weight: 800; color: #fff; font-size: 14px; margin-bottom: 6px;">[02] CORE</div>
+            <div>INSIGHTFACE<br>BUFFALO_L<br>SCRFD + ARCFACE</div>
+          </div>
+          <div>
+            <div style="font-weight: 800; color: #fff; font-size: 14px; margin-bottom: 6px;">[03] HOST</div>
+            <div>LOCAL BIND<br>127.0.0.1<br>ZERO TELEMETRY</div>
+          </div>
+        </div>
+
+        <!-- Center Column: Monumental Type Hero -->
+        <div class="col-center">
+          <div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #00e599; margin-bottom: 24px; letter-spacing: 0.15em;">
+              // FRS BIOMETRIC ENTERPRISE STUDIO
+            </div>
+            <div class="huge-title">
+              BIOMETRIC<br>
+              <span class="hightech">INTELLIGENCE</span><br>
+              AT THE EDGE.
+            </div>
+          </div>
+
+          <div>
+            <p class="brutalist-tagline">
+              Architected for zero data leakage, instant face tracking across live multi-camera feeds, and automated cryptographic webhook event dispatches.
+            </p>
+          </div>
+
+          <div class="pill-cluster">
+            <div class="pill active">REST API &bull; FASTAPI</div>
+            <div class="pill active">HMAC-SHA256 SIGNED WEBHOOKS</div>
+            <div class="pill">MJPEG 30 FPS STREAM</div>
+            <div class="pill">WEBSOCKET BUS</div>
+            <div class="pill">SQLITE &bull; POSTGRES READY</div>
+          </div>
+        </div>
+
+        <!-- Right Column: Live Telemetry Card -->
+        <div class="col-right">
+          <div>
+            <div style="font-family: 'JetBrains Mono', monospace; font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 12px; display: flex; justify-content: space-between;">
+              <span>SYSTEM METRICS</span>
+              <span style="color: #00e599;">LIVE</span>
+            </div>
+            
+            <div class="spec-box">
+              <div class="spec-row">
+                <span class="spec-key">TAU ATTENDANCE</span>
+                <span class="spec-val">0.550</span>
+              </div>
+              <div class="spec-row">
+                <span class="spec-key">TAU ENTRY</span>
+                <span class="spec-val">0.650</span>
+              </div>
+              <div class="spec-row">
+                <span class="spec-key">MARGIN DELTA</span>
+                <span class="spec-val">0.100</span>
+              </div>
+              <div class="spec-row">
+                <span class="spec-key">LIVENESS PASSIVE</span>
+                <span class="spec-val">&gt; 0.50</span>
+              </div>
+              <div class="spec-row">
+                <span class="spec-key">STREAM BUFFER</span>
+                <span class="spec-val">1 FRAME</span>
+              </div>
+            </div>
+          </div>
+
+          <div style="font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #475569; line-height: 1.6;">
+            MEDIA VISION LABS &bull; WINDOWS 11 WORKSTATION<br>
+            SECURE ACCESS GATEWAY ARCHITECTURE
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       OPTION 3: MINIMALIST TECHNICAL HUD STUDIO
+       ========================================== -->
+  <div class="banner-wrapper">
+    <div class="banner-meta">
+      <div class="title">Concept 03 &mdash; Minimalist Technical HUD Studio</div>
+      <div class="tag">STYLE: DEEP GRADIENT // CYAN-EMERALD ACCENTS</div>
+    </div>
+
+    <div class="banner-canvas" id="banner-concept-3">
+      <div class="inner-frame">
+        <div class="corner-tl"></div>
+        <div class="corner-br"></div>
+
+        <div class="hud-top">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <span style="font-weight: 800; color: #ffffff; letter-spacing: 0.2em;">FRS STUDIO</span>
+            <span style="color: #38bdf8;">//</span>
+            <span>STANDALONE BIOMETRIC ENGINE</span>
+          </div>
+          <div class="status-pill">
+            <div class="status-radar"></div>
+            <span>CAMERA 1 &bull; 1080P ACTIVE</span>
+          </div>
+          <div>ENCRYPTION: AES-256 + HMAC-SHA256</div>
+        </div>
+
+        <div class="hud-mid">
+          <div class="main-typography">
+            <h2>
+              PRECISION VISION.<br>
+              <span class="gradient">INSTANT DECISION.</span>
+            </h2>
+            <p>
+              Dual-mode attendance logging and automated security door gate simulation. Built with modular clean architecture, comprehensive audit trails, and cryptographic verification dispatching.
+            </p>
+          </div>
+
+          <div class="visual-target">
+            <svg width="340" height="240" viewBox="0 0 340 240" fill="none">
+              <!-- Geometric Target Rings -->
+              <circle cx="170" cy="120" r="100" stroke="rgba(56, 189, 248, 0.15)" stroke-width="1.5"/>
+              <circle cx="170" cy="120" r="65" stroke="rgba(0, 229, 153, 0.25)" stroke-width="1.5" stroke-dasharray="6 6"/>
+              <circle cx="170" cy="120" r="30" stroke="#38bdf8" stroke-width="2"/>
+              <circle cx="170" cy="120" r="3" fill="#00e599"/>
+              
+              <!-- Crosshair lines -->
+              <line x1="170" y1="10" x2="170" y2="45" stroke="#38bdf8" stroke-width="2"/>
+              <line x1="170" y1="195" x2="170" y2="230" stroke="#38bdf8" stroke-width="2"/>
+              <line x1="60" y1="120" x2="95" y2="120" stroke="#38bdf8" stroke-width="2"/>
+              <line x1="245" y1="120" x2="280" y2="120" stroke="#38bdf8" stroke-width="2"/>
+
+              <!-- Face Frame Wireframe -->
+              <rect x="115" y="65" width="110" height="110" rx="12" stroke="#00e599" stroke-width="1.5" stroke-dasharray="4 4" fill="rgba(0,229,153,0.03)"/>
+              
+              <!-- Text markers -->
+              <text x="122" y="82" fill="#00e599" font-family="JetBrains Mono" font-size="9" font-weight="700">PERSON_ID: MATCH</text>
+              <text x="122" y="165" fill="#38bdf8" font-family="JetBrains Mono" font-size="9">LIVENESS: TRUE</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="hud-bottom">
+          <div style="display: flex; gap: 32px;">
+            <span><strong style="color: #fff;">01</strong> ATTENDANCE MODE</span>
+            <span><strong style="color: #fff;">02</strong> ENTRY SIMULATION</span>
+            <span><strong style="color: #fff;">03</strong> DISPATCH WEBHOOKS</span>
+          </div>
+          <div>REACT &bull; VITE &bull; FASTAPI &bull; ONNX &bull; PYTHON 3.11</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</body>
+</html>
