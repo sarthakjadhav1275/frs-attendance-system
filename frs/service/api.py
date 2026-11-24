@@ -25,7 +25,7 @@ from fastapi.background import BackgroundTasks
 from pathlib import Path
 
 from frs.config import load_config, update_config_file
-from frs.service.db import Database, Person, Embedding
+from frs.service.db import Audit, Database, Person, Embedding
 from frs.core.quality import assess
 from frs.service.door import DoorController
 from frs.service.attendance import AttendanceService
@@ -213,7 +213,9 @@ async def get_stats():
         "today_events": today_events,
         "mode": cfg.storage.mode,
         "door_state": runner.door.state if hasattr(runner, "door") else "closed",
-        "camera_active": runner.cap is not None and runner.cap.isOpened() if hasattr(runner, "cap") else False,
+        "camera_active": runner.is_camera_active(),
+        "cameras_active": runner.active_camera_count,
+        "cameras_total": len(runner.workers),
     }
 @app.get("/api/people", dependencies=[Depends(verify_admin_token)])
 async def list_people():
@@ -389,8 +391,8 @@ async def remove_person(person_id: str):
 
     if db.remove_person(person_id):
         runner.gallery.remove(person_id)
-        if hasattr(runner, "decision_engine") and runner.decision_engine:
-            for t in list(runner.decision_engine.tracks.values()):
+        for worker in runner.workers:
+            for t in list(worker.decision_engine.tracks.values()):
                 if t.decided_person == person_id:
                     t.stage = "GATING"
                     t.decided_person = None
@@ -421,31 +423,36 @@ async def cancel_enrollment(person_id: str):
     })
     return {"message": "Enrollment cancelled"}
 @app.post("/api/enroll/{person_id}/snap", dependencies=[Depends(verify_admin_token)])
-def enroll_snap(person_id: str):
-    """Capture a face sample from the live camera for enrollment."""
+def enroll_snap(person_id: str, camera_id: Optional[str] = Query(None)):
+    """Capture a face sample from a live camera for enrollment."""
     person = db.get_person(person_id)
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
 
-    if not runner.is_camera_active():
-        runner.start_camera()
+    worker = runner.get_worker(camera_id)
+    if worker is None:
+        raise HTTPException(status_code=404, detail=f"Unknown camera '{camera_id}'")
 
-    # Wait up to 2.5 seconds for runner thread to produce a fresh frame
+    if not worker.is_active():
+        runner.start_camera(worker.id)
+
+    # Wait up to 2.5 seconds for the worker to produce a fresh frame
     start_time = time.time()
     frame = None
     while time.time() - start_time < 2.5:
-        frame = runner.get_latest_raw_frame()
+        frame = worker.get_frame(raw=True)
         if frame is not None:
             break
         time.sleep(0.05)
 
     if frame is None:
-        frame = runner.get_latest_frame()
+        frame = worker.get_frame(raw=False)
 
     if frame is None:
         raise HTTPException(status_code=503, detail="Camera frame unavailable. Ensure camera is powered on.")
 
-    faces = runner.detector.detect(frame)
+    with runner.inference_lock:
+        faces = runner.detector.detect(frame)
     if not faces:
         raise HTTPException(status_code=422, detail="No face detected. Please position yourself in front of the camera.")
 
@@ -458,7 +465,8 @@ def enroll_snap(person_id: str):
         raise HTTPException(status_code=422, detail=f"Quality check: {detail}")
 
     try:
-        emb = runner.embedder.embed(frame, face)
+        with runner.inference_lock:
+            emb = runner.embedder.embed(frame, face)
 
         # --- Duplicate-face guard -------------------------------------------
         # Before storing, verify this face is not already enrolled under a
@@ -532,7 +540,8 @@ async def enroll_upload(person_id: str, file: UploadFile = File(...)):
     if frame is None:
         raise HTTPException(status_code=400, detail="Invalid image file")
 
-    faces = runner.detector.detect(frame)
+    with runner.inference_lock:
+        faces = runner.detector.detect(frame)
     if not faces:
         raise HTTPException(status_code=422, detail="No face detected in the uploaded photo")
 
@@ -543,7 +552,8 @@ async def enroll_upload(person_id: str, file: UploadFile = File(...)):
         raise HTTPException(status_code=422, detail=f"Quality check: {quality.hint}")
 
     try:
-        emb = runner.embedder.embed(frame, face)
+        with runner.inference_lock:
+            emb = runner.embedder.embed(frame, face)
 
         # --- Duplicate-face guard -------------------------------------------
         _DUP_THRESHOLD = 0.85
@@ -607,6 +617,7 @@ def export_attendance_csv(date: Optional[str] = Query(None)):
 async def get_events(
     mode: Optional[str] = None,
     decision: Optional[str] = None,
+    camera_id: Optional[str] = None,
     from_ts: Optional[str] = None,
     to_ts: Optional[str] = None,
 ):
@@ -620,6 +631,9 @@ async def get_events(
     if decision:
         conditions.append("decision = ?")
         params.append(decision)
+    if camera_id:
+        conditions.append("camera_id = ?")
+        params.append(camera_id)
     if from_ts:
         conditions.append("ts >= ?")
         params.append(from_ts)
@@ -637,6 +651,10 @@ async def get_events(
         cursor.execute(query, params)
         events = [dict(row) for row in cursor.fetchall()]
 
+    camera_labels = {camera.id: camera.label for camera in cfg.cameras}
+    for event in events:
+        event["camera_label"] = camera_labels.get(event.get("camera_id") or "", "")
+
     return {"events": events}
 @app.get("/api/mode", dependencies=[Depends(verify_admin_token)])
 async def get_mode():
@@ -649,6 +667,7 @@ async def set_mode(payload: Optional[dict] = Body(default=None), mode: Optional[
     if target_mode not in ["attendance", "entry"]:
         raise HTTPException(status_code=400, detail="Invalid mode. Must be 'attendance' or 'entry'")
     cfg.storage.mode = target_mode
+    runner.update_config(cfg)
     return {"message": "Mode set successfully", "mode": target_mode}
 @app.get("/api/config", dependencies=[Depends(verify_admin_token)])
 async def get_config():
@@ -707,6 +726,51 @@ async def update_thresholds(payload: dict = Body(...)):
         },
     }
 # --- Video and WebSocket streams ---
+@app.get("/api/cameras", dependencies=[Depends(verify_admin_token)])
+def list_cameras():
+    """List every configured camera with its live status."""
+    return {"cameras": runner.get_cameras_status()}
+@app.get("/api/cameras/{camera_id}/status", dependencies=[Depends(verify_admin_token)])
+def get_single_camera_status(camera_id: str):
+    """Live status for one configured camera."""
+    status = runner.get_camera_status(camera_id)
+    if status is None:
+        raise HTTPException(status_code=404, detail=f"Unknown camera '{camera_id}'")
+    return status
+@app.post("/api/cameras/{camera_id}/toggle", dependencies=[Depends(verify_admin_token)])
+def toggle_single_camera(camera_id: str, payload: Optional[dict] = Body(default=None)):
+    """Power one camera on or off without affecting the others."""
+    worker = runner.get_worker(camera_id)
+    if worker is None:
+        raise HTTPException(status_code=404, detail=f"Unknown camera '{camera_id}'")
+
+    desired = payload.get("active") if payload else None
+    if desired is True:
+        active = runner.start_camera(camera_id)
+        requested_on = True
+    elif desired is False:
+        runner.stop_camera(camera_id)
+        active = False
+        requested_on = False
+    else:
+        requested_on = not worker.is_active()
+        if requested_on:
+            active = runner.start_camera(camera_id)
+        else:
+            runner.stop_camera(camera_id)
+            active = False
+
+    if active:
+        message = f"{worker.camera.label} activated"
+    elif requested_on:
+        message = f"{worker.camera.label} could not be opened"
+    else:
+        message = f"{worker.camera.label} entered standby mode"
+    return {
+        "camera_id": camera_id,
+        "active": active,
+        "message": message,
+    }
 @app.get("/api/camera/devices", dependencies=[Depends(verify_admin_token)])
 def get_camera_devices():
     """List detected camera devices on the host."""
@@ -714,10 +778,11 @@ def get_camera_devices():
     return {
         "current_index": cfg.camera.index,
         "devices": devices,
+        "cameras": runner.get_cameras_status(),
     }
 @app.post("/api/camera/switch", dependencies=[Depends(verify_admin_token)])
 def switch_camera(payload: dict = Body(...)):
-    """Switch camera device/index."""
+    """Switch the primary camera device/index (legacy single-camera route)."""
     global cfg
     if "index" not in payload:
         raise HTTPException(status_code=400, detail="Missing 'index' parameter")
@@ -737,50 +802,96 @@ def switch_camera(payload: dict = Body(...)):
         "message": f"Switched to Camera {new_index}" if success else f"Could not connect to Camera {new_index}",
     }
 @app.get("/api/camera/status")
-def get_camera_status():
-    """Get real-time camera hardware power state."""
-    active = runner.is_camera_active() if hasattr(runner, "is_camera_active") else False
-    return {"active": active}
+def get_camera_status(camera_id: Optional[str] = Query(None)):
+    """Get camera power state (any camera, or one with ``camera_id``)."""
+    if camera_id is not None:
+        status = runner.get_camera_status(camera_id)
+        if status is None:
+            raise HTTPException(status_code=404, detail=f"Unknown camera '{camera_id}'")
+        return {"active": status["active"], "camera_id": camera_id}
+    return {"active": runner.is_camera_active(), "camera_id": None}
 @app.post("/api/camera/toggle", dependencies=[Depends(verify_admin_token)])
 def toggle_camera(payload: Optional[dict] = Body(default=None)):
-    """Toggle camera hardware power on or off."""
+    """Toggle the primary camera (legacy route) or the one in ``camera_id``."""
+    camera_id = payload.get("camera_id") if payload else None
+    worker = runner.get_worker(camera_id)
+    if worker is None:
+        raise HTTPException(status_code=404, detail=f"Unknown camera '{camera_id}'")
+
     desired = payload.get("active") if payload else None
     if desired is True:
-        active = runner.start_camera()
+        active = runner.start_camera(worker.id)
+        requested_on = True
     elif desired is False:
-        runner.stop_camera()
+        runner.stop_camera(worker.id)
         active = False
+        requested_on = False
     else:
-        if runner.is_camera_active():
-            runner.stop_camera()
-            active = False
+        requested_on = not worker.is_active()
+        if requested_on:
+            active = runner.start_camera(worker.id)
         else:
-            active = runner.start_camera()
+            runner.stop_camera(worker.id)
+            active = False
     return {
         "active": active,
-        "message": "Camera hardware activated" if active else "Camera entered standby mode",
+        "camera_id": worker.id,
+        "message": (
+            "Camera hardware activated"
+            if active
+            else "Camera could not be opened"
+            if requested_on
+            else "Camera entered standby mode"
+        ),
     }
-def generate_frames(raw: bool = False):
-    """Generate MJPEG frames from the runner thread's latest frame."""
-    placeholder_frame = np.zeros((480, 640, 3), dtype=np.uint8)
-    cv2.putText(placeholder_frame, "Camera Standby (Powered Off)", (110, 230),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 190, 205), 2)
-    cv2.putText(placeholder_frame, "Switch camera on to begin vision inference", (100, 270),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 110, 130), 1)
-    _, placeholder_buf = cv2.imencode(".jpg", placeholder_frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-    placeholder_bytes = placeholder_buf.tobytes()
+@app.post("/api/door/unlock", dependencies=[Depends(verify_admin_token)])
+def manual_door_unlock():
+    """Manually release the simulated turnstile (admin action, audited)."""
+    runner.door.unlock()
+    db.log_audit(
+        Audit(
+            id=0,
+            ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            actor="admin",
+            action="manual_door_unlock",
+        )
+    )
+    return {"state": runner.door.state, "message": "Simulated turnstile released"}
+def _placeholder_jpeg(title: str, subtitle: str) -> bytes:
+    """Render a 640x480 standby card as JPEG bytes."""
+    frame = np.zeros((480, 640, 3), dtype=np.uint8)
+    cv2.putText(frame, title, (60, 220), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (180, 190, 205), 2)
+    cv2.putText(frame, subtitle, (60, 260), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (100, 110, 130), 1)
+    _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+    return buf.tobytes()
+def generate_frames(raw: bool = False, camera_id: Optional[str] = None, frames: Optional[int] = None):
+    """Generate MJPEG frames for one camera (primary when ``camera_id`` is None).
 
+    Args:
+        raw: Yield the unannotated frame instead of the annotated one.
+        camera_id: Configured camera identifier; defaults to the primary camera.
+        frames: Optional frame limit. ``None`` streams until the client leaves.
+    """
+    worker = runner.get_worker(camera_id)
+    if worker is None:
+        label = f"Unknown camera: {camera_id}"
+        placeholder = _placeholder_jpeg(label, "Check the camera list in System")
+    else:
+        placeholder = _placeholder_jpeg(
+            f"{worker.camera.label} - standby",
+            "Power this camera on to begin vision inference",
+        )
+
+    emitted = 0
     while True:
         try:
-            if runner.is_camera_active():
-                frame = runner.get_latest_raw_frame() if raw else runner.get_latest_frame()
+            frame_bytes = placeholder
+            if worker is not None and worker.is_active():
+                frame = worker.get_frame(raw=raw)
                 if frame is not None:
                     ret, buffer = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
-                    frame_bytes = buffer.tobytes() if ret else placeholder_bytes
-                else:
-                    frame_bytes = placeholder_bytes
-            else:
-                frame_bytes = placeholder_bytes
+                    if ret:
+                        frame_bytes = buffer.tobytes()
 
             header = (
                 b"--frame\r\n"
@@ -788,18 +899,26 @@ def generate_frames(raw: bool = False):
                 b"Content-Length: " + str(len(frame_bytes)).encode("ascii") + b"\r\n\r\n"
             )
             yield header + frame_bytes + b"\r\n"
+            emitted += 1
+            if frames is not None and emitted >= frames:
+                break
         except Exception as e:
             logger.error("Error generating MJPEG frame: %s", e)
             break
-        time.sleep(1.0 / max(float(cfg.camera.fps), 1.0))
+        fps = worker.camera.fps if worker is not None else cfg.camera.fps
+        time.sleep(1.0 / max(float(fps), 1.0))
 
 
 @app.get("/api/video")
 @app.get("/api/video_feed")
-def video_feed(raw: bool = False):
-    """MJPEG video stream endpoint. Set raw=true for clean unannotated frame (e.g. for enrollment preview)."""
+def video_feed(
+    raw: bool = False,
+    camera_id: Optional[str] = Query(None),
+    frames: Optional[int] = Query(None, ge=1, le=120),
+):
+    """MJPEG stream for one camera. ``raw=true`` returns the unannotated frame."""
     return StreamingResponse(
-        generate_frames(raw=raw),
+        generate_frames(raw=raw, camera_id=camera_id, frames=frames),
         media_type="multipart/x-mixed-replace; boundary=frame",
         headers={
             "Cache-Control": "no-cache, no-store, must-revalidate, pre-check=0, post-check=0, max-age=0",
@@ -1165,12 +1284,7 @@ def clear_all_embeddings():
     """Clear ALL face embeddings in database and in memory."""
     deleted = db.clear_embeddings()
     runner.gallery.clear()
-    if hasattr(runner, "decision_engine") and runner.decision_engine:
-        runner.decision_engine.reset()
-    if hasattr(runner, "tracker") and runner.tracker:
-        runner.tracker.reset()
-    if hasattr(runner, "liveness_engine") and runner.liveness_engine:
-        runner.liveness_engine.reset()
+    runner.reset_pipeline()
     return {"message": f"Cleared all {deleted} face embeddings", "deleted": deleted}
 @app.delete("/api/database/attendance", dependencies=[Depends(verify_admin_token)])
 def clear_attendance_records():
@@ -1194,12 +1308,7 @@ async def reset_database(request: Request):
 
     db.reset_all()
     runner.gallery.clear()
-    if hasattr(runner, "decision_engine") and runner.decision_engine:
-        runner.decision_engine.reset()
-    if hasattr(runner, "tracker") and runner.tracker:
-        runner.tracker.reset()
-    if hasattr(runner, "liveness_engine") and runner.liveness_engine:
-        runner.liveness_engine.reset()
+    runner.reset_pipeline()
     return {"message": "Factory reset complete: all records cleared"}
 # --- SPA static files & client-side routing ---
 if (dist_dir / "assets").exists():

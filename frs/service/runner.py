@@ -1,93 +1,706 @@
-"""Runner thread for FRS pipeline."""
+"""Multi-camera runner for the FRS pipeline.
+
+Architecture
+------------
+:class:`Runner` owns the shared, expensive resources: one SCRFD detector, one
+ArcFace embedder, the in-memory gallery, SQLite, attendance and the simulated
+door.  Every configured camera gets a :class:`CameraWorker` with its own
+capture device, tracker, liveness engine and decision engine.
+
+Workers share one re-entrant inference lock, so ONNX sessions are never called
+concurrently.  The pretrained ``buffalo_l`` weights and the decision
+thresholds are unchanged; simultaneous feeds simply share the same GPU/CPU.
+
+Privacy: a camera is only opened when it is explicitly started (or when its
+``auto_start`` flag is set).  The browser never touches camera hardware.
+"""
 
 from __future__ import annotations
+
+import logging
+import platform
+import queue
 import threading
 import time
-import queue
 from datetime import datetime
+from typing import Any, Dict, List, Optional
+
 import cv2
 import numpy as np
-from frs.config import load_config
-from frs.core.detect import Detector, Face
+
+from frs.config import CameraSourceConfig, Config, load_config
+from frs.core.decision import Decision, DecisionEngine
+from frs.core.detect import Detector
 from frs.core.embed import Embedder
-from frs.core.liveness import LivenessEngine
-from frs.core.tracker import Tracker
-from frs.core.quality import assess
-from frs.core.decision import DecisionEngine, DecisionType
+from frs.core.liveness import LivenessEngine, LivenessResult
 from frs.core.match import Gallery
-from frs.service.db import Database, Event, Audit
-from frs.service.door import DoorController
+from frs.core.quality import QualityReport, assess
+from frs.core.tracker import Track, Tracker
 from frs.service.attendance import AttendanceService
-from typing import List, Optional, Dict, Any
-import logging
+from frs.service.db import Audit, Database, Event
+from frs.service.door import DoorController
 
 logger = logging.getLogger(__name__)
 
 
-class Runner:
-    """Runner thread for the FRS pipeline."""
+def _resolve_index(index: int | str) -> int | str:
+    """Convert numeric device strings to ints; keep RTSP/HTTP URLs untouched."""
+    if isinstance(index, str) and index.isdigit():
+        return int(index)
+    return index
 
-    def __init__(self, start_camera: bool = True) -> None:
+
+class CameraWorker:
+    """One camera feed processed through the shared FRS models.
+
+    The worker thread lives for the lifetime of the runner.  ``start()`` and
+    ``stop()`` only toggle the desired state; hardware is opened and released
+    by the worker thread itself, which keeps capture calls off the API thread.
+    """
+
+    def __init__(self, manager: "Runner", camera: CameraSourceConfig) -> None:
+        self.manager = manager
+        self.camera = camera
+
+        # Per-camera state.  Track IDs are local to this camera, so the
+        # tracker, liveness and decision engines must not be shared.
+        self.tracker = Tracker()
+        self.liveness_engine = LivenessEngine()
+        self.decision_engine = DecisionEngine(manager.gallery, fps=camera.fps)
+        self._last_deny_log: Dict[int, float] = {}
+
         self.cap: Optional[cv2.VideoCapture] = None
-        self.detector = None
-        self.embedder = None
-        self.running = False
-        self._cam_lock = threading.Lock()
+        self._cap_lock = threading.Lock()
         self._frame_lock = threading.Lock()
         self._latest_frame: Optional[np.ndarray] = None
         self._latest_raw_frame: Optional[np.ndarray] = None
-        self._event_queues: List[queue.Queue] = []
-        self._queues_lock = threading.Lock()
-        self._camera_active = False
+        self._last_frame_ts: float = 0.0
+        self._active_tracks: int = 0
+        self._last_error: str = ""
 
+        self._desired = False
+        self._shutdown = threading.Event()
+        self._thread: Optional[threading.Thread] = None
+        self._consecutive_failures = 0
+
+    # ------------------------------------------------------------------ state
+    @property
+    def id(self) -> str:
+        """Stable camera identifier used by the API and database."""
+        return self.camera.id
+
+    @property
+    def is_entry(self) -> bool:
+        """True if this camera may release the simulated turnstile."""
+        return self.camera.entry
+
+    def start(self) -> None:
+        """Request this camera to power on."""
+        self._desired = True
+        self._ensure_thread()
+
+    def stop(self) -> None:
+        """Request this camera to enter standby and release its device."""
+        self._desired = False
+        self._release_capture()
+
+    def shutdown(self) -> None:
+        """Stop the camera and terminate its worker thread."""
+        self._desired = False
+        self._shutdown.set()
+        self._release_capture()
+        thread = self._thread
+        if thread is not None and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+
+    def is_active(self) -> bool:
+        """True when the capture device is open and streaming."""
+        with self._cap_lock:
+            return self.cap is not None and self.cap.isOpened()
+
+    def apply_config(self, cfg: Config) -> None:
+        """Propagate a hot-reloaded configuration to this camera."""
+        self.decision_engine.cfg = cfg
+        self.liveness_engine.cfg = cfg
+        for camera in cfg.cameras:
+            if camera.id != self.camera.id:
+                continue
+            if camera.index != self.camera.index:
+                # The device changed; release so the worker reopens it.
+                self._release_capture()
+            self.camera = camera
+            break
+        self.decision_engine.fps = max(1.0, float(self.camera.fps))
+
+    def status(self) -> Dict[str, Any]:
+        """Return a JSON-safe status snapshot for the API/UI."""
+        with self._frame_lock:
+            has_frame = self._latest_frame is not None
+            last_frame_ts = self._last_frame_ts
+        return {
+            "id": self.camera.id,
+            "label": self.camera.label,
+            "index": self.camera.index,
+            "entry": bool(self.camera.entry),
+            "auto_start": bool(self.camera.auto_start),
+            "active": self.is_active(),
+            "fps": self.camera.fps,
+            "width": self.camera.width,
+            "height": self.camera.height,
+            "faces": self._active_tracks,
+            "has_frame": has_frame,
+            "last_frame_ts": last_frame_ts,
+            "last_error": self._last_error,
+        }
+
+    # ------------------------------------------------------------------ frames
+    def get_frame(self, raw: bool = False) -> Optional[np.ndarray]:
+        """Return a copy of the latest annotated (or raw) frame."""
+        with self._frame_lock:
+            frame = self._latest_raw_frame if raw else self._latest_frame
+            return frame.copy() if frame is not None else None
+
+    def _store_frames(self, raw: np.ndarray, annotated: np.ndarray) -> None:
+        with self._frame_lock:
+            self._latest_raw_frame = raw.copy()
+            self._latest_frame = annotated
+            self._last_frame_ts = time.time()
+
+    # ----------------------------------------------------------------- capture
+    def _ensure_thread(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._thread = threading.Thread(
+            target=self._loop,
+            name=f"frs-{self.camera.id}",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _open_capture(self) -> bool:
+        """Open the configured device or URL.  Returns True on success."""
+        index = _resolve_index(self.camera.index)
+        cap: Optional[cv2.VideoCapture] = None
+
+        try:
+            # DirectShow can throw unhandled C++ SEH on some Windows devices,
+            # so it is only attempted for local integer device indexes.
+            if platform.system() == "Windows" and isinstance(index, int):
+                try:
+                    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+                except Exception:
+                    cap = None
+
+            if cap is None or not cap.isOpened():
+                if cap is not None:
+                    cap.release()
+                cap = cv2.VideoCapture(index)
+        except Exception as exc:
+            logger.error("Camera %s could not be opened: %s", self.camera.id, exc)
+            cap = None
+
+        if cap is None or not cap.isOpened():
+            if cap is not None:
+                cap.release()
+            self._last_error = f"Could not open camera source {self.camera.index!r}"
+            logger.warning("Camera %s: %s", self.camera.id, self._last_error)
+            return False
+
+        cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.camera.width)
+        cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.camera.height)
+        try:
+            cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+        except Exception:
+            pass
+
+        with self._cap_lock:
+            old = self.cap
+            self.cap = cap
+        if old is not None:
+            try:
+                old.release()
+            except Exception:
+                pass
+        self._last_error = ""
+        logger.info(
+            "Camera %s (%s) opened on index %s.",
+            self.camera.id,
+            self.camera.label,
+            index,
+        )
+        return True
+
+    def _release_capture(self) -> None:
+        with self._cap_lock:
+            cap = self.cap
+            self.cap = None
+        if cap is not None:
+            try:
+                if cap.isOpened():
+                    cap.release()
+            except Exception:
+                pass
+
+    def _read_frame(self) -> Optional[np.ndarray]:
+        with self._cap_lock:
+            cap = self.cap
+            if cap is None or not cap.isOpened():
+                return None
+            try:
+                ok, frame = cap.read()
+            except Exception as exc:
+                logger.warning("Camera %s read failed: %s", self.camera.id, exc)
+                return None
+        if not ok or frame is None:
+            return None
+        return frame
+
+    # ------------------------------------------------------------------- loop
+    def _loop(self) -> None:
+        fps_target = max(1.0, min(float(self.camera.fps), 30.0))
+        frame_delay = 1.0 / fps_target
+        retry_delay = max(0.1, float(self.manager.cfg.operation.camera_retry_s))
+        stall_limit = max(1, int(fps_target))
+
+        while not self._shutdown.is_set():
+            if not self._desired:
+                self._release_capture()
+                time.sleep(0.1)
+                continue
+
+            if not self.is_active() and not self._open_capture():
+                time.sleep(retry_delay)
+                continue
+
+            frame = self._read_frame()
+            if frame is None:
+                self._consecutive_failures += 1
+                if self._consecutive_failures >= stall_limit:
+                    logger.warning(
+                        "Camera %s read stalled; reconnecting.", self.camera.id
+                    )
+                    self._consecutive_failures = 0
+                    self._release_capture()
+                time.sleep(0.05)
+                continue
+
+            self._consecutive_failures = 0
+            try:
+                self._process_frame(frame)
+            except Exception:
+                logger.exception("Camera %s failed to process a frame.", self.camera.id)
+            time.sleep(frame_delay)
+
+        self._release_capture()
+
+    # -------------------------------------------------------------- inference
+    def _cleanup_track_state(self, active_ids: List[int]) -> None:
+        for track_id in list(self._last_deny_log.keys()):
+            if track_id not in active_ids:
+                del self._last_deny_log[track_id]
+
+    def _process_frame(self, frame: np.ndarray) -> None:
+        """Run detection, liveness, matching and persistence for one frame."""
+        annotated = frame.copy()
+        results: List[
+            tuple[Track, Optional[Decision], Optional[LivenessResult], QualityReport]
+        ] = []
+
+        # One frame at a time across all cameras.  The lock also covers the
+        # embedder calls made inside ``DecisionEngine.process``.
+        with self.manager.inference_lock:
+            faces = self.manager.detector.detect(frame)
+            tracks = self.tracker.update(faces)
+            active_ids = [track.track_id for track in tracks]
+            self.decision_engine.cleanup(active_ids)
+            self.liveness_engine.cleanup(active_ids)
+            self._cleanup_track_state(active_ids)
+            self._active_tracks = len(tracks)
+
+            for track in tracks:
+                face = track.face
+                if face is None:
+                    continue
+                quality_report = assess(frame, face)
+                if not quality_report.passed:
+                    results.append((track, None, None, quality_report))
+                    continue
+                liveness_result = self.liveness_engine.assess(
+                    track.track_id, face, frame
+                )
+                decision = self.decision_engine.process(
+                    track.track_id,
+                    face,
+                    quality_report,
+                    liveness_result.passive_score,
+                    frame,
+                    self.manager.embedder.embed,
+                )
+                results.append((track, decision, liveness_result, quality_report))
+
+        for track, decision, liveness_result, quality_report in results:
+            if decision is None:
+                x1, y1, x2, y2 = [int(v) for v in track.bbox]
+                cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 255), 2)
+                hint = quality_report.hint or "align face"
+                cv2.putText(
+                    annotated,
+                    f"Align: {hint}",
+                    (x1, max(y1 - 10, 20)),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.45,
+                    (0, 255, 255),
+                    2,
+                )
+                continue
+
+            assert liveness_result is not None  # quality passed, so liveness ran
+            self._annotate(annotated, track, decision, liveness_result, quality_report)
+            self._persist(track, decision, liveness_result)
+
+        self._store_frames(frame, annotated)
+
+    @staticmethod
+    def _annotate(
+        annotated: np.ndarray,
+        track: Track,
+        decision: Decision,
+        liveness_result: LivenessResult,
+        quality_report: QualityReport,
+    ) -> None:
+        dec_str = decision.decision.value
+        person_name = decision.person_id or "Unknown"
+
+        if dec_str == "allow" or (dec_str == "cooldown" and decision.person_id):
+            color = (0, 255, 0)
+            display_status = "VERIFIED"
+        elif dec_str == "deny":
+            color = (0, 0, 255)
+            display_status = "DENIED"
+        elif dec_str == "unknown":
+            color = (0, 165, 255)
+            display_status = "UNKNOWN"
+        else:
+            color = (0, 255, 255)
+            display_status = dec_str.upper()
+
+        x1, y1, x2, y2 = [int(v) for v in track.bbox]
+        cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
+        q_status = "pass" if quality_report.passed else "fail"
+        score_info = f" sc:{decision.score:.2f}" if decision.score is not None else ""
+        label = (
+            f"{person_name} [{display_status}]{score_info} "
+            f"q:{q_status} liv:{liveness_result.passive_score:.2f}"
+        )
+        cv2.putText(
+            annotated,
+            label,
+            (x1, max(y1 - 10, 20)),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.48,
+            color,
+            2,
+        )
+
+    # -------------------------------------------------------------- persistence
+    def _persist(
+        self,
+        track: Track,
+        decision: Decision,
+        liveness_result: LivenessResult,
+    ) -> None:
+        dec_str = decision.decision.value
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        if dec_str == "allow" and decision.person_id:
+            event = Event(
+                id=0,
+                ts=now_str,
+                mode=self.manager.cfg.storage.mode,
+                person_id=decision.person_id,
+                decision="allow",
+                score=decision.score,
+                margin=decision.margin,
+                liveness=liveness_result.passive_score,
+                snapshot_path=None,
+                camera_id=self.camera.id,
+            )
+            self.manager.db.log_event(event)
+            self.manager.publish_event(
+                {
+                    "type": "decision",
+                    "ts": now_str,
+                    "mode": self.manager.cfg.storage.mode,
+                    "camera_id": self.camera.id,
+                    "camera_label": self.camera.label,
+                    "person": decision.person_id,
+                    "decision": "allow",
+                    "score": float(decision.score or 0.0),
+                    "margin": float(decision.margin or 0.0),
+                    "liveness": float(liveness_result.passive_score or 0.0),
+                }
+            )
+
+            # Only the designated entry camera may release the shared
+            # turnstile.  Every camera can still record attendance.
+            if self.manager.cfg.storage.mode == "entry":
+                if self.is_entry:
+                    self.manager.door.unlock()
+                else:
+                    logger.info(
+                        "Camera %s allowed %s; turnstile stays with the entry camera.",
+                        self.camera.id,
+                        decision.person_id,
+                    )
+            elif self.manager.cfg.storage.mode == "attendance":
+                self.manager.attendance_service.mark_attendance(
+                    decision.person_id,
+                    now_str,
+                    source=self.camera.id,
+                )
+
+            self.manager.db.log_audit(
+                Audit(
+                    id=0,
+                    ts=now_str,
+                    actor="system",
+                    action=f"allow_access_{decision.person_id}",
+                )
+            )
+            return
+
+        if dec_str in ("deny", "unknown"):
+            now_t = time.time()
+            last_logged = self._last_deny_log.get(track.track_id, 0.0)
+            if now_t - last_logged < self.manager.cfg.operation.deny_log_interval_s:
+                return
+            self._last_deny_log[track.track_id] = now_t
+
+            event = Event(
+                id=0,
+                ts=now_str,
+                mode=self.manager.cfg.storage.mode,
+                person_id=None,
+                decision=dec_str,
+                score=decision.score,
+                margin=decision.margin,
+                liveness=liveness_result.passive_score,
+                snapshot_path=None,
+                camera_id=self.camera.id,
+            )
+            self.manager.db.log_event(event)
+            self.manager.publish_event(
+                {
+                    "type": "decision",
+                    "ts": now_str,
+                    "mode": self.manager.cfg.storage.mode,
+                    "camera_id": self.camera.id,
+                    "camera_label": self.camera.label,
+                    "person": None,
+                    "decision": dec_str,
+                    "score": float(decision.score or 0.0),
+                    "margin": float(decision.margin or 0.0),
+                    "liveness": float(liveness_result.passive_score or 0.0),
+                }
+            )
+
+
+class Runner:
+    """Manage all camera workers plus the shared FRS services."""
+
+    def __init__(self, start_camera: bool = True) -> None:
+        """Initialize shared models and camera workers.
+
+        Args:
+            start_camera: Honour ``auto_start`` flags when :meth:`run` starts.
+                No hardware is opened during construction either way.
+        """
         self.cfg = load_config()
         self.db = Database()
         self.attendance_service = AttendanceService(self.db)
         self.door = DoorController(on_state_change=self._on_door_state_change)
+
+        # Shared, thread-safe models and state.
         self.detector = Detector()
         self.embedder = Embedder()
-        self.liveness_engine = LivenessEngine()
-        self.tracker = Tracker()
         self.gallery = Gallery()
+        self.inference_lock = threading.RLock()
         self.load_gallery_from_db()
-        self.decision_engine = DecisionEngine(self.gallery)
 
-        self._initialize_camera()
-        if start_camera:
-            self.start_camera()
+        self.running = False
+        self._start_on_run = start_camera
+        self._event_queues: List[queue.Queue] = []
+        self._queues_lock = threading.Lock()
 
-    def start_camera(self) -> bool:
-        """Open and start the camera feed."""
-        with self._cam_lock:
-            if self.cap is not None and self.cap.isOpened():
+        self._workers: Dict[str, CameraWorker] = {
+            camera.id: CameraWorker(self, camera) for camera in self.cfg.cameras
+        }
+        logger.info(
+            "Runner ready with %d camera(s): %s",
+            len(self._workers),
+            ", ".join(self._workers.keys()),
+        )
+
+    # ------------------------------------------------------------- compatibility
+    @property
+    def cap(self) -> Optional[cv2.VideoCapture]:
+        """Primary camera capture (legacy single-camera attribute)."""
+        worker = self.primary_worker
+        return worker.cap if worker is not None else None
+
+    @property
+    def primary_worker(self) -> Optional[CameraWorker]:
+        """The first configured camera, used by legacy single-camera routes."""
+        if not self.cfg.cameras:
+            return None
+        return self._workers.get(self.cfg.cameras[0].id)
+
+    @property
+    def workers(self) -> List[CameraWorker]:
+        """All camera workers in configuration order."""
+        return [self._workers[camera.id] for camera in self.cfg.cameras if camera.id in self._workers]
+
+    @property
+    def active_camera_count(self) -> int:
+        """Number of cameras currently streaming."""
+        return sum(1 for worker in self.workers if worker.is_active())
+
+    def get_worker(self, camera_id: Optional[str] = None) -> Optional[CameraWorker]:
+        """Resolve a worker by ID, defaulting to the primary camera."""
+        if camera_id is None:
+            return self.primary_worker
+        return self._workers.get(camera_id)
+
+    # ------------------------------------------------------------------- camera
+    def start_camera(self, camera_id: Optional[str] = None) -> bool:
+        """Power on one camera (primary by default) and wait briefly for it."""
+        worker = self.get_worker(camera_id)
+        if worker is None:
+            return False
+        worker.start()
+        deadline = time.time() + max(0.5, float(self.cfg.operation.camera_retry_s))
+        while time.time() < deadline:
+            if worker.is_active():
                 return True
-        self._initialize_camera()
-        with self._cam_lock:
-            active = self.cap is not None and self.cap.isOpened()
-        if active:
-            logger.info("Camera activated by user switch.")
-        return active
+            time.sleep(0.05)
+        return worker.is_active()
 
-    def stop_camera(self) -> None:
-        """Release camera hardware resources into standby mode."""
-        with self._cam_lock:
-            if hasattr(self, "cap") and self.cap is not None:
-                try:
-                    if self.cap.isOpened():
-                        self.cap.release()
-                except Exception:
-                    pass
-                self.cap = None
-        with self._frame_lock:
-            self._latest_frame = None
-            self._latest_raw_frame = None
-        logger.info("Camera released into standby mode.")
+    def start_all_cameras(self) -> bool:
+        """Power on every configured camera and report whether all opened."""
+        for worker in self.workers:
+            worker.start()
+        deadline = time.time() + max(0.5, float(self.cfg.operation.camera_retry_s))
+        while time.time() < deadline:
+            if self.workers and all(worker.is_active() for worker in self.workers):
+                return True
+            time.sleep(0.05)
+        return bool(self.workers) and all(worker.is_active() for worker in self.workers)
 
-    def is_camera_active(self) -> bool:
-        """Check if camera device is opened and streaming."""
-        with self._cam_lock:
-            return hasattr(self, "cap") and self.cap is not None and self.cap.isOpened()
+    def stop_camera(self, camera_id: Optional[str] = None) -> None:
+        """Put one camera (primary by default) into privacy standby."""
+        worker = self.get_worker(camera_id)
+        if worker is not None:
+            worker.stop()
+            logger.info("Camera %s released into standby mode.", worker.id)
 
+    def stop_all_cameras(self) -> None:
+        """Put every camera into privacy standby."""
+        for worker in self.workers:
+            worker.stop()
+
+    def is_camera_active(self, camera_id: Optional[str] = None) -> bool:
+        """True if the requested camera (or any camera) is streaming."""
+        if camera_id is not None:
+            worker = self.get_worker(camera_id)
+            return worker is not None and worker.is_active()
+        return self.active_camera_count > 0
+
+    def get_camera_status(self, camera_id: str) -> Optional[Dict[str, Any]]:
+        """Status snapshot for one camera, or None when unknown."""
+        worker = self.get_worker(camera_id)
+        return worker.status() if worker is not None else None
+
+    def get_cameras_status(self) -> List[Dict[str, Any]]:
+        """Status snapshots for every configured camera."""
+        return [worker.status() for worker in self.workers]
+
+    def switch_camera(self, new_index: int | str) -> bool:
+        """Change the primary camera source and reconnect if it was active."""
+        worker = self.primary_worker
+        if worker is None:
+            return False
+        new_index = _resolve_index(new_index)
+        was_active = worker.is_active()
+        worker.stop()
+        worker.camera.index = new_index
+        self.cfg.camera.index = new_index
+        if self.cfg.cameras:
+            self.cfg.cameras[0].index = new_index
+        if was_active:
+            return self.start_camera(worker.id)
+        return True
+
+    def get_available_cameras(self) -> List[Dict[str, Any]]:
+        """Detect available camera devices safely (cached)."""
+        if getattr(self, "_cached_cameras", None):
+            return self._cached_cameras
+
+        devices: List[Dict[str, Any]] = [
+            {"index": 1, "label": "Camera 1: 1080P Web Camera (USB)"},
+            {"index": 0, "label": "Camera 0: HP TrueVision HD Camera (Built-in)"},
+        ]
+        known = {str(item["index"]) for item in devices}
+        for camera in self.cfg.cameras:
+            if str(camera.index) not in known:
+                devices.append(
+                    {
+                        "index": camera.index,
+                        "label": f"{camera.label} (configured source {camera.index})",
+                    }
+                )
+                known.add(str(camera.index))
+
+        self._cached_cameras = devices
+        return devices
+
+    # ------------------------------------------------------------------ frames
+    def get_latest_frame(self, camera_id: Optional[str] = None) -> Optional[np.ndarray]:
+        """Latest annotated frame from the requested camera (primary default)."""
+        worker = self.get_worker(camera_id)
+        return worker.get_frame(raw=False) if worker is not None else None
+
+    def get_latest_raw_frame(self, camera_id: Optional[str] = None) -> Optional[np.ndarray]:
+        """Latest unannotated frame from the requested camera (primary default)."""
+        worker = self.get_worker(camera_id)
+        return worker.get_frame(raw=True) if worker is not None else None
+
+    # ------------------------------------------------------------------ config
+    def update_config(self, new_cfg: Config) -> None:
+        """Hot-reload thresholds, mode and camera settings into all workers."""
+        self.cfg = new_cfg
+        self.door.cfg = new_cfg
+        for worker in self.workers:
+            worker.apply_config(new_cfg)
+        logger.info(
+            "Runner config updated: tau_attendance=%.3f tau_entry=%.3f "
+            "margin_delta=%.3f mode=%s cameras=%d",
+            new_cfg.thresholds.tau_attendance,
+            new_cfg.thresholds.tau_entry,
+            new_cfg.thresholds.margin_delta,
+            new_cfg.storage.mode,
+            len(self.workers),
+        )
+
+    def reset_pipeline(self) -> None:
+        """Clear all per-camera tracking, liveness and decision state."""
+        for worker in self.workers:
+            worker.tracker.reset()
+            worker.decision_engine.reset()
+            worker.liveness_engine.reset()
+            worker._last_deny_log.clear()
+            worker._active_tracks = 0
+
+    # ----------------------------------------------------------------- gallery
     def load_gallery_from_db(self) -> None:
         """Load all enrolled embeddings from SQLite into the in-memory gallery."""
         try:
@@ -103,6 +716,7 @@ class Runner:
         except Exception as exc:
             logger.warning("Failed to load gallery from database: %s", exc)
 
+    # ------------------------------------------------------------------ events
     def subscribe_events(self) -> queue.Queue:
         """Subscribe to live pipeline events."""
         q: queue.Queue = queue.Queue(maxsize=100)
@@ -132,297 +746,40 @@ class Runner:
     def _on_door_state_change(self, state: str) -> None:
         self.publish_event({"type": "door", "state": state})
 
-    def _initialize_camera(self) -> None:
-        """Initialize the camera."""
-        with self._cam_lock:
-            try:
-                import platform
-                cam_idx = self.cfg.camera.index
-                if isinstance(cam_idx, str) and cam_idx.isdigit():
-                    cam_idx = int(cam_idx)
-
-                # DirectShow can throw unhandled C++ SEH on some Windows devices, so catch specifically
-                if platform.system() == "Windows":
-                    try:
-                        self.cap = cv2.VideoCapture(cam_idx, cv2.CAP_DSHOW)
-                    except Exception:
-                        self.cap = None
-
-                if self.cap is None or not self.cap.isOpened():
-                    try:
-                        self.cap = cv2.VideoCapture(cam_idx)
-                    except Exception:
-                        self.cap = None
-
-                if self.cap is not None and self.cap.isOpened():
-                    self.cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.cfg.camera.width)
-                    self.cap.set(cv2.CAP_PROP_FRAME_HEIGHT, self.cfg.camera.height)
-                    try:
-                        self.cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
-                    except Exception:
-                        pass
-                    logger.info("Camera initialized on index %s.", cam_idx)
-                else:
-                    logger.warning("Camera index %s could not be opened.", cam_idx)
-            except Exception as exc:
-                logger.error("Error opening camera: %s", exc)
-                self.cap = None
-
-    def switch_camera(self, new_index: int | str) -> bool:
-        """Switch camera index and reconnect if currently active."""
-        if isinstance(new_index, str) and new_index.isdigit():
-            new_index = int(new_index)
-        was_active = self.is_camera_active()
-        self.stop_camera()
-        self.cfg.camera.index = new_index
-        if was_active:
-            return self.start_camera()
-        return True
-
-    def get_available_cameras(self) -> list[dict[str, Any]]:
-        """Detect available camera devices safely."""
-        if hasattr(self, "_cached_cameras") and self._cached_cameras:
-            return self._cached_cameras
-
-        active_idx = self.cfg.camera.index
-        if isinstance(active_idx, str) and active_idx.isdigit():
-            active_idx = int(active_idx)
-
-        devices = [
-            {"index": 1, "label": "Camera 1: 1080P Web Camera (USB)"},
-            {"index": 0, "label": "Camera 0: HP TrueVision HD Camera (Built-in)"},
-        ]
-        if active_idx not in (0, 1):
-            devices.append({"index": active_idx, "label": f"Camera {active_idx}"})
-
-        self._cached_cameras = devices
-        return devices
-
-    def update_config(self, new_cfg) -> None:
-        """Hot-reload configuration for decision engine and runner."""
-        self.cfg = new_cfg
-        if hasattr(self, "decision_engine") and self.decision_engine is not None:
-            self.decision_engine.cfg = new_cfg
-        logger.info(
-            "Runner config updated: tau_attendance=%.3f tau_entry=%.3f margin_delta=%.3f cam_index=%s",
-            new_cfg.thresholds.tau_attendance,
-            new_cfg.thresholds.tau_entry,
-            new_cfg.thresholds.margin_delta,
-            new_cfg.camera.index,
-        )
-
-    def get_latest_frame(self) -> Optional[np.ndarray]:
-        """Get the latest processed frame."""
-        with self._frame_lock:
-            return self._latest_frame.copy() if self._latest_frame is not None else None
-
-    def get_latest_raw_frame(self) -> Optional[np.ndarray]:
-        """Get the latest unannotated raw camera frame."""
-        with self._frame_lock:
-            return self._latest_raw_frame.copy() if self._latest_raw_frame is not None else None
-
-    def _process_frame(self, frame: np.ndarray) -> None:
-        """Process a single frame through the pipeline and annotate."""
-        annotated = frame.copy()
-        faces = self.detector.detect(frame)
-        active_tracks = self.tracker.update(faces)
-        active_ids = [t.track_id for t in active_tracks]
-        self.decision_engine.cleanup(active_ids)
-        if hasattr(self, "liveness_engine") and self.liveness_engine:
-            self.liveness_engine.cleanup(active_ids)
-
-        for track in active_tracks:
-            face = track.face
-            if face is None:
-                continue
-
-            quality_report = assess(frame, face)
-            if not quality_report.passed:
-                x1, y1, x2, y2 = [int(v) for v in track.bbox]
-                cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 255), 2)
-                q_hint = quality_report.hint or "align face"
-                cv2.putText(annotated, f"Align: {q_hint}", (x1, max(y1 - 10, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.45, (0, 255, 255), 2)
-                continue
-
-            liveness_result = self.liveness_engine.assess(track.track_id, face, frame)
-            decision = self.decision_engine.process(
-                track.track_id,
-                face,
-                quality_report,
-                liveness_result.passive_score,
-                frame,
-                self.embedder.embed,
-            )
-
-            # Determine decision string and handle enum vs string
-            dec_str = decision.decision.value if hasattr(decision.decision, "value") else str(decision.decision)
-            person_name = decision.person_id or "Unknown"
-
-            # Draw bounding box and label
-            x1, y1, x2, y2 = [int(v) for v in track.bbox]
-            is_allow = dec_str == "allow" or (dec_str == "cooldown" and decision.person_id is not None)
-            is_deny = dec_str == "deny"
-            is_unknown = dec_str == "unknown"
-
-            if is_allow:
-                color = (0, 255, 0)       # Green
-                display_status = "VERIFIED"
-            elif is_deny:
-                color = (0, 0, 255)       # Red
-                display_status = "DENIED"
-            elif is_unknown:
-                color = (0, 165, 255)     # Amber/Orange
-                display_status = "UNKNOWN"
-            else:
-                color = (0, 255, 255)     # Yellow
-                display_status = dec_str.upper()
-
-            cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
-            q_status = "pass" if quality_report.passed else "fail"
-            score_info = f" sc:{decision.score:.2f}" if decision.score is not None else ""
-            label = f"{person_name} [{display_status}]{score_info} q:{q_status} liv:{liveness_result.passive_score:.2f}"
-            cv2.putText(annotated, label, (x1, max(y1 - 10, 20)), cv2.FONT_HERSHEY_SIMPLEX, 0.48, color, 2)
-
-            # Persist key decisions: ONLY on the exact allow frame (not every cooldown frame)
-            if dec_str == "allow" and decision.person_id:
-                now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                event = Event(
-                    id=None,
-                    ts=now_str,
-                    mode=self.cfg.storage.mode,
-                    person_id=decision.person_id,
-                    decision="allow",
-                    score=decision.score,
-                    margin=decision.margin,
-                    liveness=liveness_result.passive_score,
-                    snapshot_path=None,
-                )
-                self.db.log_event(event)
-
-                # Publish live decision event
-                self.publish_event({
-                    "type": "decision",
-                    "ts": now_str,
-                    "mode": self.cfg.storage.mode,
-                    "person": person_name,
-                    "decision": "allow",
-                    "score": float(decision.score) if decision.score is not None else 0.0,
-                    "margin": float(decision.margin) if decision.margin is not None else 0.0,
-                    "liveness": float(liveness_result.passive_score) if liveness_result.passive_score is not None else 0.0,
-                })
-
-                # Handle ALLOW actions
-                if self.cfg.storage.mode == "entry":
-                    self.door.unlock()
-                elif self.cfg.storage.mode == "attendance":
-                    self.attendance_service.mark_attendance(decision.person_id, now_str)
-
-                audit = Audit(
-                    id=None,
-                    ts=now_str,
-                    actor="system",
-                    action=f"allow_access_{decision.person_id}",
-                )
-                self.db.log_audit(audit)
-            elif dec_str in ("deny", "unknown"):
-                last_logged = getattr(track, "_last_logged_time", 0.0)
-                now_t = time.time()
-                if now_t - last_logged >= 3.0:
-                    setattr(track, "_last_logged_time", now_t)
-                    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                    event = Event(
-                        id=None,
-                        ts=now_str,
-                        mode=self.cfg.storage.mode,
-                        person_id=None,
-                        decision=dec_str,
-                        score=decision.score,
-                        margin=decision.margin,
-                        liveness=liveness_result.passive_score,
-                        snapshot_path=None,
-                    )
-                    self.db.log_event(event)
-                    self.publish_event({
-                        "type": "decision",
-                        "ts": now_str,
-                        "mode": self.cfg.storage.mode,
-                        "person": None,
-                        "decision": dec_str,
-                        "score": float(decision.score) if decision.score is not None else 0.0,
-                        "margin": float(decision.margin) if decision.margin is not None else 0.0,
-                        "liveness": float(liveness_result.passive_score) if liveness_result.passive_score is not None else 0.0,
-                    })
-
-        with self._frame_lock:
-            self._latest_raw_frame = frame.copy()
-            self._latest_frame = annotated
-
+    # -------------------------------------------------------------------- run
     def run(self) -> None:
-        """Run the pipeline in a separate thread."""
+        """Manager loop: honour auto-start flags and keep workers alive."""
         self.running = True
-        logger.info("Runner thread started.")
+        logger.info("Runner manager thread started.")
 
-        fps_target = max(1.0, min(float(self.cfg.camera.fps), 30.0))
-        fps_delay = 1.0 / fps_target
-        consecutive_failures = 0
+        if self._start_on_run:
+            for worker in self.workers:
+                if worker.camera.auto_start:
+                    worker.start()
 
         while self.running:
-            frame = None
-            with self._cam_lock:
-                if self.cap is not None and self.cap.isOpened():
-                    try:
-                        ok, f = self.cap.read()
-                        if ok and f is not None:
-                            frame = f
-                            consecutive_failures = 0
-                        else:
-                            consecutive_failures += 1
-                    except Exception as exc:
-                        logger.warning("Error reading from camera: %s", exc)
-                        consecutive_failures += 1
+            time.sleep(0.2)
 
-            if consecutive_failures >= 30 and self.running:
-                logger.warning("Camera read stalled (%d consecutive failures). Attempting auto-reconnect...", consecutive_failures)
-                consecutive_failures = 0
-                try:
-                    self._initialize_camera()
-                except Exception as rec_err:
-                    logger.error("Auto-recovery reconnect failed: %s", rec_err)
-
-            if frame is None:
-                time.sleep(0.05)
-                continue
-
-            try:
-                self._process_frame(frame)
-            except Exception as exc:
-                logger.error("Error processing frame: %s", exc)
-
-            time.sleep(fps_delay)
+        for worker in self.workers:
+            worker.shutdown()
+        logger.info("Runner manager thread stopped.")
 
     def stop(self) -> None:
-        """Stop the runner thread."""
+        """Stop the manager loop and release every camera."""
         self.running = False
-        with self._cam_lock:
-            if hasattr(self, "cap") and self.cap is not None:
-                try:
-                    if self.cap.isOpened():
-                        self.cap.release()
-                except Exception:
-                    pass
-                self.cap = None
-        logger.info("Runner thread stopped.")
+        for worker in self.workers:
+            worker.shutdown()
 
     def __del__(self) -> None:
-        """Cleanup resources."""
-        self.stop()
-        if hasattr(self, "detector") and self.detector is not None:
-            try:
-                self.detector.close()
-            except Exception:
-                pass
-        if hasattr(self, "embedder") and self.embedder is not None:
-            try:
-                self.embedder.close()
-            except Exception:
-                pass
+        """Best-effort cleanup."""
+        try:
+            self.stop()
+        except Exception:
+            pass
+        for model in ("detector", "embedder"):
+            obj = getattr(self, model, None)
+            if obj is not None:
+                try:
+                    obj.close()
+                except Exception:
+                    pass

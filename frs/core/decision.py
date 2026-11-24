@@ -59,11 +59,15 @@ class TrackState:
 class DecisionEngine:
     """K-of-n voting with margin rule, driven by config.yaml thresholds."""
 
-    def __init__(self, gallery: Gallery) -> None:
+    def __init__(self, gallery: Gallery, fps: float = 30.0) -> None:
         self.gallery = gallery
         self.cfg = load_config()
         self.tracks: dict[int, TrackState] = {}
         self._frame_counter = 0
+        # Frames are not guaranteed to arrive at 30 FPS, especially when
+        # several cameras share one inference lock.  The owning camera sets
+        # this to its configured processing rate.
+        self.fps = max(1.0, float(fps))
 
     def reset(self) -> None:
         """Clear all tracks and reset frame counter."""
@@ -214,7 +218,7 @@ class DecisionEngine:
 
             track.decided_person = best_person
             track.stage = "COOLDOWN"
-            track.cooldown_frames = int(self.cfg.operation.cooldown_s * 30)  # assume 30 FPS
+            track.cooldown_frames = max(1, int(self.cfg.operation.cooldown_s * self.fps))
             return Decision(
                 decision=DecisionType.ALLOW,
                 person_id=best_person,

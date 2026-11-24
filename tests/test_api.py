@@ -313,8 +313,10 @@ def test_dispatch_success_and_verification_endpoint():
 
 def test_video_feed_endpoint():
     """Test /api/video returns 200 with multipart/x-mixed-replace boundary=frame."""
-    with client.stream("GET", "/api/video") as response:
-        assert response.status_code == 200
-        assert "multipart/x-mixed-replace" in response.headers.get("content-type", "")
-        chunk = next(response.iter_bytes())
-        assert len(chunk) > 0
+    # ``frames=1`` bounds the otherwise infinite MJPEG generator so the test
+    # client can buffer the response instead of streaming forever.
+    response = client.get("/api/video?frames=1")
+    assert response.status_code == 200
+    assert "multipart/x-mixed-replace" in response.headers.get("content-type", "")
+    assert b"--frame" in response.content
+    assert b"Content-Type: image/jpeg" in response.content

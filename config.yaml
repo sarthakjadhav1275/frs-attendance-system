@@ -9,12 +9,37 @@ model:
     - CPUExecutionProvider
 
 # --- Camera ----------------------------------------------------------------
+# Legacy single-camera defaults. Kept for evaluation scripts and older
+# deployments. The live pipeline uses the `cameras` list below.
 camera:
-  index: 1 # webcam index (1=1080P Web Camera, 0=HP TrueVision)
+  index: 0 # webcam index (1=1080P Web Camera, 0=HP TrueVision)
   width: 640
   height: 480
   fps: 30
   auto_start: false         # require manual switch to activate camera (privacy-safe)
+
+# --- Cameras (simultaneous feeds) ------------------------------------------
+# Every entry runs at the same time with its own tracker, decisions and MJPEG
+# stream. Exactly one camera may set `entry: true`; only that camera releases
+# the simulated turnstile in entry mode. All cameras can mark attendance.
+# `auto_start: false` keeps a camera in privacy-safe standby until powered on.
+cameras:
+  - id: cam-01
+    label: Main entrance
+    index: 0
+    width: 640
+    height: 480
+    fps: 30
+    auto_start: false
+    entry: true
+  - id: cam-02
+    label: Secondary view
+    index: 1
+    width: 640
+    height: 480
+    fps: 30
+    auto_start: false
+    entry: false
 
 # --- Quality gate (calibrate in E3) ----------------------------------------
 quality:
@@ -48,6 +73,8 @@ operation:
   door_open_s: 3           # simulated unlock duration
   enroll_images_needed: 5  # minimum captures per person (FR-1)
   enroll_prompt_interval_s: 2  # how often to re-issue a guided prompt
+  camera_retry_s: 2        # delay before retrying an unavailable camera
+  deny_log_interval_s: 3   # per-track minimum gap between deny/unknown events
 
 # --- Storage / security ----------------------------------------------------
 storage:

@@ -38,6 +38,7 @@ class Event:
     margin: Optional[float] = None
     liveness: Optional[float] = None
     snapshot_path: Optional[str] = None
+    camera_id: Optional[str] = None
 
 @dataclass
 class Attendance:
@@ -64,20 +65,10 @@ class Database:
         self._ensure_db_exists()
 
     def _ensure_db_exists(self) -> None:
-        """Ensure the database file exists."""
+        """Ensure the database file and schema exist, then apply migrations."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.db_path.exists():
-            self._initialize_db()
-        else:
-            # Ensure admin_auth table exists on existing DB
-            with self._connect() as conn:
-                conn.execute("""
-                CREATE TABLE IF NOT EXISTS admin_auth (
-                    id INTEGER PRIMARY KEY CHECK (id = 1),
-                    password_hash TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
-                )
-                """)
+        self._initialize_db()
+        self._migrate()
 
     def _initialize_db(self) -> None:
         """Initialize the database with required tables."""
@@ -115,6 +106,7 @@ class Database:
                 margin REAL,
                 liveness REAL,
                 snapshot_path TEXT,
+                camera_id TEXT,
                 FOREIGN KEY(person_id) REFERENCES person(id)
             )
             """)
@@ -147,6 +139,64 @@ class Database:
                 updated_at TEXT NOT NULL
             )
             """)
+
+    def _migrate(self) -> None:
+        """Apply idempotent schema migrations to an existing database.
+
+        * Add ``event.camera_id`` for multi-camera event attribution.
+        * Collapse duplicate ``(person_id, date)`` attendance rows, keeping the
+          earliest ``first_in`` and latest ``last_seen``.
+        * Enforce one attendance row per person per day with a unique index.
+        """
+        with self._connect() as conn:
+            cursor = conn.cursor()
+
+            event_columns = {
+                row["name"] for row in cursor.execute("PRAGMA table_info(event)").fetchall()
+            }
+            if "camera_id" not in event_columns:
+                cursor.execute("ALTER TABLE event ADD COLUMN camera_id TEXT")
+                logger.info("Migrated event table: added camera_id column.")
+
+            # Merge pre-existing duplicate attendance rows before the unique
+            # index is created.  The first row keeps the merged timestamps.
+            cursor.execute(
+                """
+                UPDATE attendance
+                SET first_in = (
+                        SELECT MIN(a2.first_in) FROM attendance a2
+                        WHERE a2.person_id = attendance.person_id
+                          AND a2.date = attendance.date
+                    ),
+                    last_seen = (
+                        SELECT MAX(a2.last_seen) FROM attendance a2
+                        WHERE a2.person_id = attendance.person_id
+                          AND a2.date = attendance.date
+                    )
+                WHERE id IN (
+                    SELECT MIN(id) FROM attendance GROUP BY person_id, date
+                )
+                """
+            )
+            cursor.execute(
+                """
+                DELETE FROM attendance
+                WHERE id NOT IN (
+                    SELECT MIN(id) FROM attendance GROUP BY person_id, date
+                )
+                """
+            )
+            merged = cursor.rowcount
+            if merged and merged > 0:
+                logger.info("Merged %d duplicate attendance row(s).", merged)
+
+            cursor.execute(
+                """
+                CREATE UNIQUE INDEX IF NOT EXISTS idx_attendance_person_date
+                ON attendance(person_id, date)
+                """
+            )
+            conn.commit()
 
     def _connect(self) -> sqlite3.Connection:
         """Connect to the SQLite database."""
@@ -253,8 +303,8 @@ class Database:
             cursor = conn.cursor()
             try:
                 cursor.execute(
-                    "INSERT INTO event (ts, mode, person_id, decision, score, margin, liveness, snapshot_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                    (event.ts, event.mode, event.person_id, event.decision, event.score, event.margin, event.liveness, event.snapshot_path)
+                    "INSERT INTO event (ts, mode, person_id, decision, score, margin, liveness, snapshot_path, camera_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (event.ts, event.mode, event.person_id, event.decision, event.score, event.margin, event.liveness, event.snapshot_path, event.camera_id)
                 )
                 conn.commit()
                 return True

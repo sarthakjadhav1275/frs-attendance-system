@@ -28,11 +28,44 @@ class ModelConfig:
 
 @dataclass
 class CameraConfig:
+    """Legacy single-camera defaults.
+
+    Kept for backwards compatibility with evaluation scripts and older
+    ``config.yaml`` files.  The live pipeline uses :class:`CameraSourceConfig`
+    entries from :attr:`Config.cameras`.
+    """
+
     index: int | str  # webcam index (int) or RTSP/HTTP URL (str)
     width: int
     height: int
     fps: int
     auto_start: bool = False
+
+
+@dataclass
+class CameraSourceConfig:
+    """One camera managed by the backend.
+
+    Attributes:
+        id: Stable identifier used by the API, database and UI (e.g. ``cam-01``).
+        label: Human-readable name shown in the UI.
+        index: OpenCV device index (int) or RTSP/HTTP URL (str).
+        width: Requested capture width in pixels.
+        height: Requested capture height in pixels.
+        fps: Requested processing rate for this camera.
+        auto_start: Open this camera when the backend starts.
+        entry: True for the single camera allowed to release the simulated
+            turnstile in entry mode.
+    """
+
+    id: str
+    label: str
+    index: int | str
+    width: int = 640
+    height: int = 480
+    fps: int = 30
+    auto_start: bool = False
+    entry: bool = False
 
 
 @dataclass
@@ -71,6 +104,8 @@ class OperationConfig:
     door_open_s: float
     enroll_images_needed: int
     enroll_prompt_interval_s: float
+    camera_retry_s: float = 2.0
+    deny_log_interval_s: float = 3.0
 
 
 @dataclass
@@ -109,6 +144,7 @@ class Config:
     liveness: LivenessConfig
     operation: OperationConfig
     storage: StorageConfig
+    cameras: list[CameraSourceConfig] = field(default_factory=list)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
 
     @property
@@ -120,8 +156,83 @@ class Config:
         """Active similarity threshold for the current mode."""
         return self.thresholds.tau_entry if self.storage.mode == "entry" else self.thresholds.tau_attendance
 
+    @property
+    def primary_camera(self) -> CameraSourceConfig:
+        """First configured camera (the legacy default)."""
+        if not self.cameras:
+            raise ValueError("No cameras configured")
+        return self.cameras[0]
+
+    @property
+    def entry_camera(self) -> CameraSourceConfig | None:
+        """The single camera allowed to release the simulated turnstile."""
+        for camera in self.cameras:
+            if camera.entry:
+                return camera
+        return None
+
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _load_cameras(
+    raw_cameras: list[dict[str, Any]] | None,
+    defaults: CameraConfig,
+) -> list[CameraSourceConfig]:
+    """Parse the ``cameras`` list, falling back to the legacy ``camera`` block.
+
+    Validation rules:
+    * At least one camera must exist.
+    * Camera IDs and device indexes must be unique.
+    * At most one camera may be marked ``entry``.  If none is marked, the first
+      camera becomes the entry camera so entry mode remains functional.
+    """
+    if not raw_cameras:
+        return [
+            CameraSourceConfig(
+                id="cam-01",
+                label="Camera 1",
+                index=defaults.index,
+                width=defaults.width,
+                height=defaults.height,
+                fps=defaults.fps,
+                auto_start=defaults.auto_start,
+                entry=True,
+            )
+        ]
+
+    cameras: list[CameraSourceConfig] = []
+    for item in raw_cameras:
+        if not isinstance(item, dict) or "id" not in item or "index" not in item:
+            raise ValueError("Each camera requires 'id' and 'index' fields")
+        cameras.append(
+            CameraSourceConfig(
+                id=str(item["id"]),
+                label=str(item.get("label") or item["id"]),
+                index=item["index"],
+                width=int(item.get("width", defaults.width)),
+                height=int(item.get("height", defaults.height)),
+                fps=int(item.get("fps", defaults.fps)),
+                auto_start=bool(item.get("auto_start", defaults.auto_start)),
+                entry=bool(item.get("entry", False)),
+            )
+        )
+
+    ids = [camera.id for camera in cameras]
+    if len(ids) != len(set(ids)):
+        raise ValueError("Camera IDs must be unique")
+
+    indexes = [str(camera.index) for camera in cameras]
+    if len(indexes) != len(set(indexes)):
+        raise ValueError("Camera indexes must be unique")
+
+    entry_cameras = [camera for camera in cameras if camera.entry]
+    if len(entry_cameras) > 1:
+        raise ValueError("At most one camera may be marked as the entry camera")
+    if not entry_cameras:
+        cameras[0].entry = True
+
+    return cameras
 
 
 def load_config(path: Path | str = CONFIG_PATH) -> Config:
@@ -129,9 +240,12 @@ def load_config(path: Path | str = CONFIG_PATH) -> Config:
     with open(path, "r", encoding="utf-8") as fh:
         raw = yaml.safe_load(fh) or {}
 
+    camera = CameraConfig(**raw["camera"])
+
     return Config(
         model=ModelConfig(**raw["model"]),
-        camera=CameraConfig(**raw["camera"]),
+        camera=camera,
+        cameras=_load_cameras(raw.get("cameras"), camera),
         quality=QualityConfig(**raw["quality"]),
         decision=DecisionConfig(**raw["decision"]),
         thresholds=ThresholdsConfig(**raw["thresholds"]),

@@ -5,6 +5,7 @@ Embeddings are float32[512], L2-normalized. Similarity = dot product.
 
 from __future__ import annotations
 
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -36,6 +37,9 @@ class Gallery:
 
     def __init__(self) -> None:
         self._data: Dict[str, List[np.ndarray]] = {}  # person_id -> [emb1, emb2, ...]
+        # Camera workers search the gallery concurrently while the API thread
+        # may add or remove enrollments.  A re-entrant lock keeps both safe.
+        self._lock = threading.RLock()
 
     def add(self, person_id: str, embedding: np.ndarray) -> None:
         """Add an embedding for a person.
@@ -49,26 +53,31 @@ class Gallery:
         norm = np.linalg.norm(emb)
         if norm > 0:
             emb = emb / norm
-        self._data.setdefault(person_id, []).append(emb)
+        with self._lock:
+            self._data.setdefault(person_id, []).append(emb)
 
     def remove(self, person_id: str) -> bool:
         """Remove all embeddings for a person. Returns True if existed."""
-        if person_id in self._data:
-            del self._data[person_id]
-            return True
-        return False
+        with self._lock:
+            if person_id in self._data:
+                del self._data[person_id]
+                return True
+            return False
 
     def clear(self) -> None:
         """Clear all embeddings from the gallery."""
-        self._data.clear()
+        with self._lock:
+            self._data.clear()
 
     def get(self, person_id: str) -> List[np.ndarray]:
         """Return all embeddings for a person (empty list if unknown)."""
-        return self._data.get(person_id, [])
+        with self._lock:
+            return list(self._data.get(person_id, []))
 
     def people(self) -> List[str]:
         """Return sorted list of enrolled person IDs."""
-        return sorted(self._data.keys())
+        with self._lock:
+            return sorted(self._data.keys())
 
     def search(
         self,
@@ -90,30 +99,31 @@ class Gallery:
         if norm > 0:
             query = query / norm
 
-        if not self._data:
-            return MatchResult(person_id=None, score=0.0, margin=0.0)
+        with self._lock:
+            if not self._data:
+                return MatchResult(person_id=None, score=0.0, margin=0.0)
 
-        best_person = None
-        best_score = -1.0
-        second_best = -1.0
+            best_person = None
+            best_score = -1.0
+            second_best = -1.0
 
-        for person_id, embs in self._data.items():
-            if not embs:
-                continue
-            # Stack embeddings: (n, 512) @ (512,) -> (n,) cosine scores
-            mat = np.stack(embs, axis=0)  # (n, 512)
-            scores = mat @ query  # cosine since both normalized
-            person_best = float(np.max(scores))
+            for person_id, embs in self._data.items():
+                if not embs:
+                    continue
+                # Stack embeddings: (n, 512) @ (512,) -> (n,) cosine scores
+                mat = np.stack(embs, axis=0)  # (n, 512)
+                scores = mat @ query  # cosine since both normalized
+                person_best = float(np.max(scores))
 
-            if person_best > best_score:
-                second_best = best_score
-                best_score = person_best
-                best_person = person_id
-            elif person_best > second_best:
-                second_best = person_best
+                if person_best > best_score:
+                    second_best = best_score
+                    best_score = person_best
+                    best_person = person_id
+                elif person_best > second_best:
+                    second_best = person_best
 
-        margin = best_score - second_best if second_best >= 0 else best_score
-        return MatchResult(person_id=best_person, score=best_score, margin=margin)
+            margin = best_score - second_best if second_best >= 0 else best_score
+            return MatchResult(person_id=best_person, score=best_score, margin=margin)
 
     def save(self, path: Path | str) -> None:
         """Save gallery to .npz file.
@@ -122,10 +132,11 @@ class Gallery:
         """
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
-        save_dict = {}
-        for person_id, embs in self._data.items():
-            if embs:
-                save_dict[person_id] = np.stack(embs, axis=0)  # (n, 512)
+        with self._lock:
+            save_dict = {}
+            for person_id, embs in self._data.items():
+                if embs:
+                    save_dict[person_id] = np.stack(embs, axis=0)  # (n, 512)
         np.savez_compressed(path, **save_dict)
 
     @classmethod
@@ -144,10 +155,12 @@ class Gallery:
 
     def __len__(self) -> int:
         """Total number of embeddings across all people."""
-        return sum(len(v) for v in self._data.values())
+        with self._lock:
+            return sum(len(v) for v in self._data.values())
 
     def __contains__(self, person_id: str) -> bool:
-        return person_id in self._data
+        with self._lock:
+            return person_id in self._data
 
 
 if __name__ == "__main__":
