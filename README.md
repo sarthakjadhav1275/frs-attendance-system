@@ -12,11 +12,17 @@ A face recognition system built with machine learning that marks attendance and 
 - **Biometric Minimization**: Converts face samples to 512-dimensional $L_2$-normalized ArcFace vectors; raw images are discarded immediately after extraction.
 - **Local-Only Execution**: Binds strictly to `127.0.0.1` and makes no external network requests (verified via `scripts/check_no_external.py`).
 - **Liveness Verification**: Passive texture reflectance scoring with active blink and head-turn challenge modes.
-- **Attendance Mode**: Configurable threshold ($\tau=0.35$) with automated debouncing and CSV report generation.
-- **Entry Mode**: Stricter threshold ($\tau=0.50$) with runner-up margin rule ($\text{margin\_delta} = 0.05$) and simulated turnstile relay actuation.
-- **Simulated Barrier & Exit Safety**: Simulated gate console with visual auto-relocking; physical emergency exit remains completely independent of software.
-- **Web UI**: Modern responsive dashboard built in React 18, Vite 5, TypeScript, and Tailwind CSS.
-- **FastAPI Backend**: REST, WebSocket live events (`/ws/events`), and low-latency MJPEG video feed (`/api/video`).
+- **Multi-Camera Monitoring**: Simultaneous camera feeds with independent power, status and MJPEG streams. Detector, embedder and gallery are shared; only the designated entry camera can release the turnstile.
+- **Attendance Mode**: Configurable threshold ($\tau=0.55$) with automated debouncing, once-per-day attendance across all cameras, and CSV report generation.
+- **Entry Mode**: Stricter threshold ($\tau=0.65$) with runner-up margin rule ($\text{margin\_delta} = 0.10$) and simulated turnstile relay actuation.
+- **Simulated Turnstile & Exit Safety**: Monitor panel shows relay state with visual auto-relocking; physical emergency exit remains completely independent of software.
+- **Web UI**: Responsive React 18 + Vite 5 + TypeScript dashboard using the custom Signal design system (plain CSS, local Archivo and IBM Plex Mono fonts).
+- **FastAPI Backend**: REST, WebSocket live events (`/ws/events`), per-camera MJPEG video feeds (`/api/video?camera_id=`), and camera management endpoints.
+
+> The thresholds above are current deployment settings. The historical E2
+> calibration values and their measured operating points are recorded in
+> `docs/results.md` and `docs/FINAL_REPORT.md`; re-run E2 before describing the
+> current values as experimentally calibrated.
 
 ---
 
@@ -29,6 +35,7 @@ A face recognition system built with machine learning that marks attendance and 
 | **`docs/DEMO_SCRIPT.md`** | Step-by-step operator walkthrough script for live demo and evaluation. |
 | **`docs/SPEC.md`** | System specification and operational requirements. |
 | **`docs/ARCHITECTURE.md`** | Pipeline design, database schemas, and API protocol specification. |
+| **`docs/DESIGN_SYSTEM.md`** | Signal visual system: tokens, typography, shell, page archetypes, components, and responsive rules. |
 | **`docs/IMPLEMENTATION_PLAN.md`** | Stage-by-stage implementation checklist and acceptance criteria. |
 | **`docs/PRIVACY_AND_CONSENT.md`** | Biometric data governance, consent procedures, and DPDP alignment. |
 
@@ -68,6 +75,32 @@ npm run dev
 - Open web dashboard: `http://localhost:5173`
 - Interactive API documentation: `http://127.0.0.1:8000/docs`
 
+### 4. Configure Cameras
+
+Cameras are declared in `config.yaml` under `cameras`. Each entry has an `id`,
+`label`, device `index`, capture settings, `auto_start` and an `entry` flag.
+Exactly one camera should set `entry: true`; only that camera releases the
+simulated turnstile in entry mode. All cameras contribute attendance, and
+attendance is deduplicated globally to one row per person per day.
+
+```yaml
+cameras:
+  - id: cam-01
+    label: Main entrance
+    index: 0
+    entry: true
+    auto_start: false
+  - id: cam-02
+    label: Secondary view
+    index: 1
+    entry: false
+    auto_start: false
+```
+
+Camera feeds can be started independently from Monitor or System, or through
+`POST /api/cameras/{id}/toggle`. A missing device index is reported per camera
+and retried without stopping the other feeds.
+
 ---
 
 ## Empirical Benchmark Summary (CPU Baseline)
@@ -91,4 +124,4 @@ Measured across **500 frames** on reference CPU platform (AMD Ryzen 5 4600H, ONN
 
 - **Code**: MIT License.
 - **Models**: Pretrained InsightFace model weights (`buffalo_l`, `buffalo_s`) are for **non-commercial research and educational use only**.
-- **Typography**: `Plus Jakarta Sans` and `IBM Plex Mono` are distributed under the SIL Open Font License 1.1 (`public/fonts/OFL.txt`).
+- **Typography**: `Archivo` and `IBM Plex Mono` are distributed under the SIL Open Font License 1.1 (`public/fonts/OFL-Archivo.txt` and `public/fonts/OFL.txt`).

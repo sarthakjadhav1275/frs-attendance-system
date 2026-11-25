@@ -33,18 +33,19 @@ Liveness
 - FR-9 Entry mode adds a random active challenge (blink, turn left, turn right).
 
 Decisions and actions
-- FR-10 Attendance: mark a person once per session or day, with a cooldown to avoid duplicates.
-- FR-11 Entry: unlock the simulated door for a few seconds on success; deny and log otherwise.
-- FR-12 Log every decision (time, mode, person or unknown, score, margin, liveness result).
+- FR-10 Attendance: mark a person once per day across all cameras, with a cooldown to avoid duplicates; later sightings update `last_seen`.
+- FR-11 Entry: unlock the simulated door for a few seconds on success; deny and log otherwise. Only the designated entry camera may release the turnstile.
+- FR-12 Log every decision (time, camera, mode, person or unknown, score, margin, liveness result).
 - FR-13 Entry mode evaluates the largest face only and logs a "possible tailgating" event if a second face is close behind.
 
 Web UI (a separate frontend that talks to the backend only through its API)
-- FR-14 Live page: annotated video stream, current mode, latest decisions, liveness challenge prompts, simulated door state.
-- FR-15 People page: add a person with consent, guided enrollment, disable, delete-person (removes embeddings and linked images).
-- FR-16 Attendance page: date filter, table, CSV export.
-- FR-17 Events page: decisions with filters, including denied and spoof events.
+- FR-14 Live page: simultaneous camera grid with annotated streams, current mode, latest decisions, liveness challenge prompts, simulated door state.
+- FR-15 People page: add a person with consent, guided enrollment from a selected camera, disable, delete-person (removes embeddings and linked images).
+- FR-16 Attendance page: date filter, table, source camera, CSV export.
+- FR-17 Events page: decisions with mode and camera filters, including denied and spoof events.
 - FR-18 Mode switch (attendance or entry) and a read-only view of current thresholds.
-- FR-19 Admin login; every API route except health requires authentication.
+- FR-19 Admin login; every API route except health, authentication setup/login, and the local MJPEG stream requires authentication.
+- FR-20 Camera management: list configured cameras, show per-camera state, and start or stop any camera independently.
 
 ## 5. Non-functional requirements (initial targets, validate in E6)
 - Decision latency: under about 1.5 s from a face entering the frame.
@@ -55,15 +56,16 @@ Web UI (a separate frontend that talks to the backend only through its API)
 
 ## 6. Security and privacy requirements
 - Data stays local. No cloud upload.
-- The API listens on localhost by default and requires admin authentication; the backend owns the camera and the browser only receives the annotated stream.
+- The API listens on localhost by default and requires admin authentication; the backend owns the cameras and the browser only receives the annotated streams.
 - Database file and embeddings are encrypted at rest (or stored in an encrypted folder) before any real use.
 - Consent is recorded, withdrawal is honored, and a manual fallback exists for anyone who declines.
 - See `PRIVACY_AND_CONSENT.md`.
 
 ## 7. Non-goals
 Commercial deployment, third-party certification, large-scale galleries,
-mobile app, cloud backend, multi-camera support, exposing the UI beyond localhost, guaranteed resistance to
-3D-mask or injection attacks.
+mobile app, cloud backend, distributed capture across multiple machines,
+exposing the UI beyond localhost, guaranteed resistance to 3D-mask or injection
+attacks.
 
 ## 8. Success criteria
 1. Experiments E1 to E6 completed and documented in `docs/results.md`.
@@ -83,5 +85,6 @@ mobile app, cloud backend, multi-camera support, exposing the UI beyond localhos
 | Scope creep | "Later" list; one stage at a time |
 
 ## 10. Assumptions
-Single laptop webcam (or USB/IP camera), one person at the entry point,
-indoor lighting, consenting volunteers, no deadline.
+One or more local cameras on a single machine (for example a laptop webcam plus
+a USB camera), one person at the entry point, indoor lighting, consenting
+volunteers, no deadline.

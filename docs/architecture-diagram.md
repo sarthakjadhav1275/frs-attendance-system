@@ -100,7 +100,7 @@ flowchart TD
 
 ## Future Enhancements
 
-- **Multi-camera support**: Scalable architecture for multiple cameras
+- **Distributed capture**: RTSP ingestion across multiple machines
 - **Mobile integration**: Enhanced mobile app features
 - **Cloud deployment**: Cloud-based processing and storage
 

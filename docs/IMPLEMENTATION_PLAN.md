@@ -106,7 +106,7 @@ security beyond what E5 shows."
 
 ## Stage 5a: Backend API
 - [x] `service/db.py` (schema from ARCHITECTURE.md), `attendance.py`, `door.py` (simulated state)
-- [x] `service/runner.py`: pipeline in a background thread that owns the camera and publishes events
+- [x] `service/runner.py`: pipeline in a background thread that owns the camera and publishes events (extended to one worker per camera in Stage 5c)
 - [x] `service/api.py`: FastAPI with the routes in ARCHITECTURE.md section 10, including `GET /api/video` (MJPEG) and `WS /ws/events`
 - [x] Admin authentication, localhost binding, CORS for the dev UI origin
 - [x] Attendance and entry modes wired to the same pipeline with different thresholds
@@ -133,6 +133,23 @@ Agent prompt: "Do Stage 5b only: build the React frontend in web/ against the
 API in docs/ARCHITECTURE.md section 10. Do not change backend code except for
 bug fixes I approve. Use TypeScript and keep components small."
 
+## Stage 5c: Simultaneous multi-camera support
+- [x] `CameraSourceConfig` and `cameras` list in `config.yaml`, with one entry camera
+- [x] `Runner` manages one `CameraWorker` per camera; shared detector, embedder, gallery, database and door
+- [x] Model inference serialized with a re-entrant lock; per-camera trackers, liveness and decisions
+- [x] Global once-per-day attendance deduplication and per-event `camera_id`
+- [x] Per-camera MJPEG (`/api/video?camera_id=`) and camera management endpoints
+- [x] Monitor camera wall, per-camera enrollment source, event camera filter, attendance source labels
+- [x] Multi-camera tests (`tests/test_multicamera.py`) and documentation updates
+
+Done when: two configured cameras can stream and process simultaneously, only
+the entry camera releases the turnstile, and attendance never duplicates a
+person on the same day.
+
+Agent prompt: "Do Stage 5c only: add simultaneous multi-camera support without
+changing the model or existing routes. Keep core pure and share expensive
+resources."
+
 ## Stage 6: Evaluation and write-up
 - [x] E6 timing benchmark (`frs/eval/benchmark_timing.py` over 500 frames)
 - [x] E1 model comparison (`frs/eval/benchmark_models.py`: buffalo_l vs. buffalo_s)
@@ -148,4 +165,6 @@ Done when: all six experiments are documented and the demo is recorded.
 - If it proposes a new dependency or a bigger scope, say no and note it in "Later".
 
 ## Later (do not build yet)
-Multi-camera, mobile app, mask recognition, real door hardware, browser-side webcam capture (instead of the backend owning the camera).
+Mobile app, mask recognition, real door hardware, distributed capture across
+multiple machines, browser-side webcam capture (instead of the backend owning
+the camera).

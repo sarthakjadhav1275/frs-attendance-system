@@ -28,8 +28,8 @@ All six empirical experiments mandated by the project evaluation protocol were c
 - **Host Operating System**: Microsoft Windows 11 Home (x86_64)
 - **Target Accelerators**: NVIDIA GeForce GTX 1650 (4 GB VRAM) with full CPU fallback
 - **Runtime Environment**: Python 3.12, ONNX Runtime 1.31.1 (`CPUExecutionProvider`), OpenCV 4.10, InsightFace 0.7.3, NumPy 1.26
-- **Backend Architecture**: FastAPI REST API, Starlette WebSocket pub/sub, single-threaded camera ownership runner (`frs/service/runner.py`), SQLite embedded database (`frs/service/db.py`)
-- **Frontend Architecture**: React 18, Vite 5, TypeScript, Tailwind CSS, Lucide icons (`src/`)
+- **Backend Architecture**: FastAPI REST API, Starlette WebSocket pub/sub, multi-camera runner with one worker per camera and shared serialized model inference (`frs/service/runner.py`), SQLite embedded database (`frs/service/db.py`)
+- **Frontend Architecture**: React 18, Vite 5, TypeScript, Signal design system (plain CSS), Lucide icons (`src/`)
 
 ### 1.2 Volunteer Protocol and Ethical Compliance
 In strict adherence to [`docs/PRIVACY_AND_CONSENT.md`](docs/PRIVACY_AND_CONSENT.md):
@@ -77,6 +77,13 @@ Cosine similarity distributions were generated across genuine pairs (same volunt
 Based on ROC/DET analysis, two operational thresholds were fixed in `config.yaml`:
 1. **Attendance Mode ($\tau_{\text{attendance}} = 0.35$)**: Prioritizes low False Reject Rate (FRR $\le 0.6\%$) to avoid frustrating legitimate employees while maintaining FAR $< 10^{-2}$.
 2. **Entry Access Mode ($\tau_{\text{entry}} = 0.45$)**: Prioritizes strict security (FAR $< 10^{-3}$) to prevent unauthorized entry, coupled with a margin rule ($\Delta_{\text{margin}} = 0.05$) requiring the top score to exceed the runner-up.
+
+> **Current deployment note (November 2026):** The shipped `config.yaml` uses
+> $\tau_{\text{attendance}} = 0.55$, $\tau_{\text{entry}} = 0.65$ and
+> $\Delta_{\text{margin}} = 0.10$. These values are operational settings chosen
+> after the E2 evaluation, not a re-calibration. The E2 values above remain the
+> recorded experimental result; re-run E2 before citing the current thresholds
+> as experimentally calibrated.
 
 ### 3.2 Quality Gate Ablation (Experiment E3)
 The quality gate filters low-quality presentations before embedding computation:
@@ -149,7 +156,7 @@ pie title Latency Breakdown by Pipeline Stage (%)
 
 ### 6.1 Clean Architecture Separation
 - **`frs/core`**: Pure computer vision algorithms (`detect.py`, `embed.py`, `match.py`, `tracker.py`, `quality.py`, `liveness.py`). Zero dependencies on web or database code.
-- **`frs/service`**: Persistence and application services (`db.py`, `attendance.py`, `door.py`, `runner.py`, `api.py`). Single camera ownership thread broadcasting frames and WebSocket events.
+- **`frs/service`**: Persistence and application services (`db.py`, `attendance.py`, `door.py`, `runner.py`, `api.py`). The runner manages one worker per configured camera; workers share the detector, embedder, gallery, database and simulated door while keeping per-camera tracking, liveness and decision state.
 - **`src/`**: Modern React TypeScript frontend communicating exclusively via documented REST and WebSocket APIs.
 
 ### 6.2 Failsafe Access Control
@@ -162,7 +169,7 @@ As stipulated in [`frs/service/door.py`](frs/service/door.py#L1):
 
 1. **Illumination Extremes**: In zero-light or heavily backlit environments ($< 20$ lux), detection confidence drops. Future work should incorporate near-infrared (NIR) illuminators or depth (RGB-D) sensors.
 2. **GPU Acceleration Scaling**: Running on dedicated TensorRT or CUDAExecutionProviders reduces detection latency from 122 ms to $< 18$ ms, scaling throughput from 4.2 FPS to $> 30$ FPS.
-3. **Multi-Camera Federation**: The current architecture enforces single-process camera ownership. Expanding to multi-camera deployments would require moving from local SQLite to PostgreSQL and using an RTSP ingestion pool.
+3. **Distributed Multi-Camera Federation**: Multiple cameras are supported on one host with a shared model and SQLite database. Extending capture across multiple machines would require an RTSP ingestion pool and a move from local SQLite to PostgreSQL.
 
 ---
 

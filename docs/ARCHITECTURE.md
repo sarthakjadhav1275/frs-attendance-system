@@ -29,7 +29,7 @@ All in `frs/core` unless noted. Embeddings are `float32[512]`, L2-normalised.
 | `service/db.py` | SQLite access | See data model |
 | `service/attendance.py` | mark-once logic with cooldown | |
 | `service/door.py` | `open_door(seconds)` | Simulated state shown in the UI, or serial relay later |
-| `service/runner.py` | background thread running the pipeline | Owns the camera, writes decisions, publishes events |
+| `service/runner.py` | camera manager and per-camera worker threads | Owns capture, tracking and decisions for every configured camera |
 | `service/api.py` | FastAPI app: REST, WebSocket, MJPEG | See section 10 |
 | `web/` | React + Vite + TypeScript frontend | Separate app; talks to the API only |
 
@@ -83,7 +83,7 @@ frs/
   service/  db.py attendance.py door.py runner.py api.py
   eval/     collect.py scores.py roc.py spoof_tests.py bench.py
   cli.py    config.py
-web/        separate React + Vite + TypeScript frontend (src/pages, src/api, src/components)
+src/        React + Vite + TypeScript frontend (pages, api, components, styles)
 tests/
 docs/
 data/ models/ results/    (gitignored)
@@ -95,9 +95,9 @@ Provide delete-person and a consent record. See `PRIVACY_AND_CONSENT.md`.
 
 ## 10. Backend API and web UI
 
-The UI is a separate app in `web/` (React, Vite, TypeScript). It never
-imports Python code and never touches the database. It only calls the
-backend API.
+The UI is a separate app in `src/` at the repository root (React, Vite,
+TypeScript). It never imports Python code and never touches the database. It
+only calls the backend API.
 
 ```mermaid
 flowchart LR
@@ -106,7 +106,7 @@ flowchart LR
   end
   subgraph Backend process
     API[FastAPI: REST, WebSocket, MJPEG]
-    RUN[Runner thread: camera + pipeline]
+    RUN[Runner: one worker per camera]
     DB[(SQLite)]
   end
   UI -- REST --> API
@@ -118,12 +118,20 @@ flowchart LR
 ```
 
 ### Process model
-- One backend process. The runner thread owns the camera, runs the
-  pipeline and writes decisions to the database.
+- One backend process. `Runner` manages a `CameraWorker` thread per configured
+  camera. Each worker owns its capture handle, tracker, liveness engine and
+  decision engine, and runs the pipeline for its own frames.
+- Detector, embedder, gallery, database, attendance and the simulated door are
+  shared. ONNX inference is serialized with a re-entrant lock so concurrent
+  cameras cannot corrupt model state; per-camera FPS drops when cameras share
+  the GPU/CPU.
+- Only the camera marked `entry: true` may release the turnstile. Every camera
+  contributes attendance and events; attendance is deduplicated globally with
+  a unique `(person_id, date)` row.
 - Decisions, liveness prompts, enrollment progress and door state go to an
   in-memory queue, which the API forwards to WebSocket clients.
-- Annotated frames (boxes, names) are served as an MJPEG stream.
-- Why the backend owns the camera: lower latency, raw frames never leave the
+- Annotated frames (boxes, names) are served per camera as MJPEG streams.
+- Why the backend owns the cameras: lower latency, raw frames never leave the
   machine, and no video upload from the browser. Browser-side capture can be
   added later.
 
@@ -135,11 +143,15 @@ flowchart LR
 | `GET /api/people`, `POST /api/people` | list people; create with consent |
 | `PATCH /api/people/{id}`, `DELETE /api/people/{id}` | disable; delete person and data |
 | `POST /api/enroll/{id}/start`, `POST /api/enroll/{id}/cancel` | guided enrollment (progress and prompts arrive over the WebSocket) |
-| `GET /api/attendance?date=`, `GET /api/attendance/export.csv` | table and CSV |
-| `GET /api/events?mode=&decision=&from=&to=` | event log |
+| `GET /api/attendance?date=`, `GET /api/attendance/export.csv` | table and CSV, including source camera |
+| `GET /api/events?mode=&decision=&camera_id=&from=&to=` | event log with camera labels |
 | `GET /api/mode`, `PUT /api/mode` | attendance or entry |
 | `GET /api/config` | read-only thresholds |
-| `GET /api/video` | MJPEG annotated stream |
+| `GET /api/cameras` | configured cameras with live status |
+| `GET /api/cameras/{id}/status` | one camera's status |
+| `POST /api/cameras/{id}/toggle` | start or stop one camera |
+| `GET /api/video?camera_id=` | MJPEG annotated stream per camera |
+| `POST /api/door/unlock` | manual simulated unlock, authenticated and audited |
 | `WS /ws/events` | live messages |
 
 WebSocket messages (JSON):
@@ -151,21 +163,24 @@ WebSocket messages (JSON):
 ```
 
 ### Security
-- Bind to `127.0.0.1` by default. Admin token required on every route except `/api/health`.
+- Bind to `127.0.0.1` by default. Admin token required on every route except `/api/health`, authentication setup/login, and the local MJPEG stream (a browser `<img>` cannot send the bearer header).
 - CORS allows only the dev UI origin (for example `http://localhost:5173`).
 - Store the admin password hashed; keep tokens out of logs.
 - Do not expose the API to a network until auth, HTTPS and rate limiting are in place.
 
 ### Web UI pages
-| Page | Content |
-|---|---|
-| Live | video stream, mode, latest decisions, challenge prompts, simulated door state |
-| People | list, add with consent, guided enrollment, disable, delete |
-| Attendance | date filter, table, CSV export |
-| Events | decisions with filters; denied and spoof events highlighted |
-| Settings | mode switch, read-only thresholds |
+| Page | Route | Content |
+|---|---|---|
+| Monitor | `/live` | simultaneous camera wall with per-camera power and status, attendance/entry mode, decision panel, simulated turnstile, recent events |
+| Activity | `/events` | searchable decision log with mode and camera filters, score/margin/liveness detail |
+| People | `/people` | directory filters, add person with consent timestamp, guided camera or upload enrollment with camera selection, disable/delete |
+| Attendance | `/attendance` | date/search/status filters, source camera, presence and punctuality metrics, hourly and seven-day charts, CSV export |
+| System | `/settings` | operating mode, editable thresholds, per-camera management, local data summary, security controls, danger zone |
+
+The visual system is documented in `docs/DESIGN_SYSTEM.md`: Signal palette,
+Archivo and IBM Plex Mono self-hosted fonts, plain CSS, and a routed shell.
 
 ### Dev setup
 - Backend: `uvicorn frs.service.api:app --reload --port 8000` (interactive API docs at `/docs`).
-- Frontend: `cd web && npm install && npm run dev` (Vite dev server, default port 5173).
-- Use a current LTS Node.js for `web/`.
+- Frontend: `npm install && npm run dev` from the repository root (Vite dev server, default port 5173).
+- Use a current LTS Node.js.

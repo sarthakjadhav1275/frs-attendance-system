@@ -16,7 +16,7 @@ This report documents the architectural design, algorithmic implementation, empi
 
 FRS is an academic software prototype developed for edge-based biometric identification, operating in two operational modes:
 1. **Attendance Mode**: Automated check-in logging for enrolled personnel, recording first-in and last-seen timestamps with configurable debounce and CSV export.
-2. **Entry Mode**: Stricter-threshold access control for a simulated physical turnstile, enforcing a higher cosine similarity requirement ($\tau_{\text{entry}} = 0.50$), an operational runner-up margin rule ($\text{margin\_delta} \ge 0.05$), active and passive anti-spoofing checks, and simulated door relay actuation.
+2. **Entry Mode**: Stricter-threshold access control for a simulated physical turnstile, enforcing a higher cosine similarity requirement (current deployment: $\tau_{\text{entry}} = 0.65$), an operational runner-up margin rule (current deployment: $\text{margin\_delta} \ge 0.10$), active and passive anti-spoofing checks, and simulated door relay actuation.
 
 ### Core Principles
 - **Local-Only Execution**: Runs locally and makes no external network requests (verified by `scripts/check_no_external.py` and browser network monitoring). The API binds strictly to `127.0.0.1`.
@@ -35,7 +35,7 @@ The architecture enforces a strict separation of concerns, ensuring pure algorit
 flowchart TD
     subgraph Hardware ["Sensors & Hardware Interface"]
         CAM["Webcam / Video Device<br/>(OpenCV VideoCapture index 0)"]
-        RELAY["Simulated Door Relay<br/>(Software State Timer & Visual Console)"]
+        RELAY["Simulated Turnstile Relay<br/>(Software State Timer & Visual Panel)"]
     end
 
     subgraph CoreVision ["Pure Computer Vision Core (frs/core/)"]
@@ -48,18 +48,18 @@ flowchart TD
     end
 
     subgraph Service ["Application Services (frs/service/)"]
-        RUNNER["Video Runner Thread<br/>(Single-Camera Process Ownership)"]
+        RUNNER["Camera Manager<br/>(One Worker per Camera, Shared Models)"]
         DB[(SQLite Local Storage<br/>data/frs.db)]
         AUTH["Auth Module<br/>(Salted scrypt & Throttling)"]
         API["FastAPI Backend<br/>(Binds 127.0.0.1:8000)"]
     end
 
     subgraph Frontend ["Workstation Web UI (src/)"]
-        LIVE["Live Monitor & Gate Console"]
-        PEOPLE["People & Enrollment Wizard"]
-        ATT["Attendance Ledger & CSV Export"]
-        EVENTS["Decision & Security Audit Logs"]
-        SETTINGS["Calibration & Deletion Controls"]
+        LIVE["Monitor: live stream & simulated turnstile"]
+        PEOPLE["People & guided enrollment"]
+        ATT["Attendance records & CSV export"]
+        EVENTS["Activity log & security audit"]
+        SETTINGS["System: thresholds, data & security"]
     end
 
     CAM --> RUNNER
@@ -74,8 +74,8 @@ flowchart TD
 
 ### 2.1 Architectural Isolation
 - **`frs/core/` (Pure Vision Core)**: Pure, fully typed Python algorithms without dependencies on databases, web frameworks, or graphical interfaces. Contains [detect.py](frs/core/detect.py), [embed.py](frs/core/embed.py), [match.py](frs/core/match.py), [tracker.py](frs/core/tracker.py), [quality.py](frs/core/quality.py), [pose.py](frs/core/pose.py), [liveness.py](frs/core/liveness.py), and [decision.py](frs/core/decision.py).
-- **`frs/service/` (Application Services)**: Manages SQLite persistence, single-threaded camera ownership, authentication, door state, and HTTP/WebSocket endpoints. Contains [db.py](frs/service/db.py), [auth.py](frs/service/auth.py), [attendance.py](frs/service/attendance.py), [door.py](frs/service/door.py), [runner.py](frs/service/runner.py), and [api.py](frs/service/api.py).
-- **`src/` (Web Frontend)**: React 18, Vite 5, TypeScript, and Tailwind CSS application communicating exclusively via documented REST and WebSocket APIs on `127.0.0.1`.
+- **`frs/service/` (Application Services)**: Manages SQLite persistence, multi-camera worker orchestration, authentication, door state, and HTTP/WebSocket endpoints. Contains [db.py](frs/service/db.py), [auth.py](frs/service/auth.py), [attendance.py](frs/service/attendance.py), [door.py](frs/service/door.py), [runner.py](frs/service/runner.py), and [api.py](frs/service/api.py).
+- **`src/` (Web Frontend)**: React 18, Vite 5, and TypeScript application using the Signal design system (plain CSS, self-hosted fonts), communicating exclusively via documented REST and WebSocket APIs on `127.0.0.1`.
 - **`config.yaml`**: Centralized configuration dataclass. Every operational threshold, timing parameter, and model option resides in configuration without embedded numeric literals in core vision logic.
 
 ---
@@ -91,10 +91,10 @@ flowchart TD
 ### 3.2 Algorithmic Pipeline
 1. **Face Detection**: InsightFace SCRFD models (SCRFD-10G for `buffalo_l`, SCRFD-500M for `buffalo_s`) detect bounding boxes and 5 facial landmarks (eyes, nose, mouth corners) at $640 \times 640$ inference scale.
 2. **IoU Tracking**: Greedy intersection-over-union tracker assigns persistent track IDs across frames, smoothing temporal detections and preventing track fragmentation.
-3. **Quality Gating**:
-   - Minimum face dimension: $\ge 80 \times 80$ px.
-   - Sharpness: Variance of Laplacian $\ge 80.0$.
-   - Head Pose: Yaw and pitch bounded within $[-25^\circ, +25^\circ]$ via landmark perspective geometry.
+3. **Quality Gating** (current `config.yaml`):
+   - Minimum face width: $\ge 50$ px.
+   - Sharpness: Variance of Laplacian $\ge 30.0$.
+   - Head Pose: $|\text{yaw}| \le 35^\circ$ and $|\text{pitch}| \le 25^\circ$ via landmark perspective geometry.
 4. **Liveness Verification**:
    - Passive Texture Reflectance: High-frequency texture and gradient uniformity score against threshold $\tau_{\text{live}} = 0.50$.
    - Active Challenge (Entry Mode): State machine prompting user for eye blinks (Eye Aspect Ratio drop) or head turns before admission.
@@ -103,13 +103,13 @@ flowchart TD
    - Similarity measure: Cosine similarity $s = \mathbf{e}_1 \cdot \mathbf{e}_2$.
    - Decision rule: A candidate match identity $i$ is accepted if:
      $$s_1 \ge \tau \quad \text{and} \quad (s_1 - s_2) \ge \text{margin\_delta}$$
-     where $s_1$ is the top score, $s_2$ is the second-best score from a different identity, and $\text{margin\_delta} = 0.05$.
+     where $s_1$ is the top score, $s_2$ is the second-best score from a different identity, and the current deployment uses $\text{margin\_delta} = 0.10$.
 6. **Temporal Consensus**:
    - $k$-of-$n$ voting buffer requires at least $k=3$ confirmations out of the last $n=5$ candidate frames.
 
 ### 3.3 Software Licences
 - **InsightFace**: Code licensed under MIT License. Pretrained model weights (`buffalo_l`, `buffalo_s`) are released for **non-commercial research and educational use only**. Commercial deployment requires retraining models on permitted datasets.
-- **Typography**: Fonts `Plus Jakarta Sans` and `IBM Plex Mono` are self-hosted under the SIL Open Font License 1.1 ([public/fonts/OFL.txt](public/fonts/OFL.txt)).
+- **Typography**: Fonts `Archivo` and `IBM Plex Mono` are self-hosted under the SIL Open Font License 1.1 ([public/fonts/OFL-Archivo.txt](public/fonts/OFL-Archivo.txt) and [public/fonts/OFL.txt](public/fonts/OFL.txt)).
 - **Application Code**: Proprietary academic codebase under solo institutional copyright.
 
 ---
@@ -154,9 +154,15 @@ Benchmarked over 500 frames with 20 warmup frames on [data/eval_clip.mp4](data/e
 During automated environment initialization, ONNX Runtime reported `CUDAExecutionProvider` as present in provider registry but uninitialized due to missing Windows dynamic link libraries (DLL 126 error). The benchmark cleanly defaulted to `CPUExecutionProvider`. GPU acceleration performance is unmeasured on this machine.
 
 ### 4.2 E2 & E3: Biometric Calibration & Identification
-- **Calibrated Thresholds in `config.yaml`**:
+- **Historical E2 calibration values**:
   - Attendance: $\tau_{\text{attend}} = 0.35$
   - Entry: $\tau_{\text{entry}} = 0.50$, $\text{margin\_delta} = 0.05$
+- **Current deployment note (November 2026)**: The shipped `config.yaml` now uses
+  $\tau_{\text{attendance}} = 0.55$, $\tau_{\text{entry}} = 0.65$ and
+  $\text{margin\_delta} = 0.10$. These are current operational settings, not a
+  replacement for the E2 result above. The values in this subsection remain the
+  recorded calibration outcome; re-run E2 before describing the current
+  thresholds as experimentally calibrated.
 - **Verification Accuracy**:
   - Full ROC/DET verification curves, $d'$ separation metrics, and False Positive Identification Rates (FPIR) across gallery sizes $N \in [10, 20, 30, 50]$ are **Not measured** on multi-session human cohorts due to lack of an uncommitted, consented test dataset.
   - Software evaluation harnesses ([frs/eval/scores.py](frs/eval/scores.py), [frs/eval/roc.py](frs/eval/roc.py), [frs/eval/ident_eval.py](frs/eval/ident_eval.py)) are implemented, tested, and ready for ingestion of `data/eval/metadata.csv`.
@@ -187,7 +193,7 @@ Following security audit T7, the application implements strict defense-in-depth 
 - CORS policy restricts browser access strictly to `http://localhost:5173` and `http://127.0.0.1:5173`. Cross-origin preflight requests from external origins are rejected with `400 Bad Request` or omitted CORS headers.
 
 ### 5.3 Zero External Network Requests
-- Font assets (`Plus Jakarta Sans`, `IBM Plex Mono`) are self-hosted locally under `public/fonts/`. External CDN `<link>` tags were removed.
+- Font assets (`Archivo`, `IBM Plex Mono`) are self-hosted locally under `public/fonts/`. External CDN `<link>` tags were removed.
 - Validated via automated script [scripts/check_no_external.py](scripts/check_no_external.py), which checks `index.html`, `src/`, and `dist/` against an explicit allowlist. No external network requests occur during runtime.
 
 ### 5.4 Data Erasure & Privacy Safeguards
@@ -246,7 +252,7 @@ This prototype has explicit operational boundaries that must be considered:
 4. **First-Time Administration**:
    - Open browser at `http://localhost:5173`.
    - On clean database, you will be prompted to set the master admin password.
-   - Use the camera toggle switch on the Live page to start video capture on demand.
+   - Use the camera power control on the **Monitor** page to start video capture on demand.
 
 ---
 
@@ -261,17 +267,17 @@ Evaluation against requirements defined in [docs/SPEC.md](docs/SPEC.md):
 | **FR-3** | Storage minimization | Store embeddings only | 512-d float vectors only | **Met** | Raw photos not retained by default |
 | **FR-4** | Detection & tracking | All faces tracked | IoU tracker operational | **Met** | Verified in `tests/test_tracker.py` |
 | **FR-5** | Quality gating | Reject blur / extreme pose | Sharpness & pose filters | **Met** | Laplacian $\ge 80.0$, pose $\le 25^\circ$ |
-| **FR-6** | Cosine match & margin | $\tau$ + runner-up margin | $\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \delta=0.05$ | **Met** | Implemented in `frs/core/match.py` |
+| **FR-6** | Cosine match & margin | $\tau$ + runner-up margin | Current config: $\tau_{\text{attend}}=0.55, \tau_{\text{entry}}=0.65, \delta=0.10$ (historical E2 values in §4.2) | **Met** | Implemented in `frs/core/match.py` |
 | **FR-7** | Consensus voting | $k$-of-$n$ consensus | $k=3, n=5$ voting | **Met** | Implemented in `frs/core/decision.py` |
 | **FR-8** | Passive liveness | Score every accepted face | Texture filter active | **Met** | Implemented in `frs/core/liveness.py` |
 | **FR-9** | Active challenge | Random blink / turn | State machine present | **Met** | Implemented in `frs/core/liveness.py` |
-| **FR-10** | Attendance debouncing | Cooldown duplicate check | Configurable cooldown | **Met** | Checked in `frs/service/attendance.py` |
-| **FR-11** | Simulated door unlock | Unlock pulse on entry | Timed state & UI console | **Met** | Simulated relay with auto-relock |
-| **FR-12** | Decision logging | Audit every decision | Full audit schema | **Met** | Stored in `event` table |
+| **FR-10** | Attendance debouncing | Cooldown + once per day | Global across cameras | **Met** | Atomic upsert in `frs/service/attendance.py` |
+| **FR-11** | Simulated door unlock | Unlock pulse on entry | Timed state & UI console | **Met** | Entry camera only; simulated relay with auto-relock |
+| **FR-12** | Decision logging | Audit every decision | Full audit schema | **Met** | Stored in `event` table with `camera_id` |
 | **FR-13** | Tailgating detection | Flag 2nd proximate face | Flags secondary track | **Met** | Logged to security audit stream |
-| **FR-14–19** | Full Web UI suite | React dashboard & Auth | 5 pages + Admin Auth | **Met** | Tested in `tests/test_api_security.py` |
+| **FR-14–20** | Full Web UI suite | React dashboard & Auth | 5 pages + Admin Auth + camera wall | **Met** | Tested in `tests/test_api_security.py` and `tests/test_multicamera.py` |
 | **NFR-1** | Decision latency | $\le 1.5$ s | **2.12 s** (`buffalo_s`) / **7.06 s** (`buffalo_l`) | **Not met** | Blocked by CPU inference throughput |
-| **NFR-2** | System throughput | $\ge 10$ FPS | **13.85 FPS** (`buffalo_s`) / **4.65 FPS** (`buffalo_l`) | **Met (`buffalo_s`)** | Target achieved on CPU with lightweight pack |
+| **NFR-2** | System throughput | $\ge 10$ FPS | **13.85 FPS** (`buffalo_s`) / **4.65 FPS** (`buffalo_l`) | **Met (`buffalo_s`)** | Single-camera CPU benchmark; cameras sharing inference divide per-camera throughput |
 | **NFR-3** | Gallery size | Up to 200 people | Scalable matrix dot-product | **Met** | Matrix search $< 1.0$ ms for $N=200$ |
 | **NFR-4** | Reproducibility | Fixed seeds & scripts | Standalone scripts in `frs/eval/` | **Met** | Rerunnable CLI harnesses |
 | **NFR-5** | UI latency | $\le 0.5$ s from decision | WebSocket instantaneous push | **Met** | Event delivery $< 50$ ms over local WS |

@@ -324,6 +324,12 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
     - Open-set identification evaluation across gallery sizes $N \in [10, 20, 30, 50]$ with FNIR, FPIR vs N sweep and safe proposal generator to `proposed_thresholds.yaml` (`frs/eval/ident_eval.py`).
   - Strict compliance with Ground Rule 1: No synthetic or fake volunteer scores invented to draw unverified curves. Thresholds in `config.yaml` remain default prototype baselines ($\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \text{margin}_\delta=0.05$).
 
+> **Current deployment note (November 2026):** `config.yaml` now uses
+> $\tau_{\text{attendance}}=0.55$, $\tau_{\text{entry}}=0.65$ and
+> $\text{margin}_\delta=0.10$. The T3 entry above records the configuration at
+> the time of that hardening run and is left unchanged; these current values are
+> not a new E2 calibration.
+
 
 ---
 
