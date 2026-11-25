@@ -1,7 +1,9 @@
 SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007
 
-This license covers both 'Plus Jakarta Sans' (Copyright 2020 The Plus Jakarta Sans Project Authors)
-and 'IBM Plex Mono' (Copyright 2017 IBM Corp. All rights reserved).
+This license covers 'IBM Plex Mono' (Copyright 2017 IBM Corp. All rights reserved)
+and the legacy 'Plus Jakarta Sans' files retained in this directory.
+
+'Archivo' is covered by the separate OFL-Archivo.txt license in this directory.
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of the Font Software, to use, study, copy, merge, embed, modify,

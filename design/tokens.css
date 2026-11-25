@@ -1,0 +1,255 @@
+/* ============================================================
+   FRS · Signal — design tokens and base
+   ============================================================ */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Archivo";
+  src: url("/fonts/archivo-latin-ext.woff2") format("woff2");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "IBM Plex Mono";
+  src: url("/fonts/ibm-plex-mono-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* surfaces */
+  --canvas: #f7f7f4;
+  --surface: #ffffff;
+  --sunken: #efefea;
+  --rule: #dce0dd;
+  --rule-strong: #bfc6c2;
+
+  /* text */
+  --ink: #111417;
+  --ink-2: #4c545a;
+  --ink-3: #6b747a;
+
+  /* signal */
+  --accent: #1f4bd8;
+  --accent-hover: #173fb8;
+  --accent-soft: #e8edfc;
+  --accent-line: #c9d5f7;
+  --accent-light: #6b8cff;
+
+  --success: #0e7a4d;
+  --success-soft: #e6f4ed;
+  --success-line: #cbe7d9;
+  --success-bright: #35c08a;
+
+  --warning: #a86500;
+  --warning-soft: #fbf1e2;
+  --warning-line: #ead8b8;
+
+  --danger: #c02b22;
+  --danger-soft: #fbeae8;
+  --danger-line: #ebcbc7;
+
+  /* chrome */
+  --mast: #111417;
+  --mast-2: #8a9499;
+  --mast-3: #2a3236;
+  --mast-4: #3a4449;
+
+  /* type */
+  --font: "Archivo", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "Cascadia Mono", monospace;
+
+  /* shape */
+  --r: 2px;
+  --r-lg: 4px;
+  --shadow-overlay: 0 24px 60px rgba(17, 20, 23, 0.18);
+  --shadow-dock: 0 12px 32px rgba(17, 20, 23, 0.12);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 14px;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--ink-2);
+  font-family: var(--font);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body.sheet-open {
+  overflow: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+svg {
+  display: block;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+::selection {
+  background: var(--accent);
+  color: #fff;
+}
+
+/* ---------- utilities ---------- */
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.label {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+.label-inverse {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--mast-2);
+}
+
+.muted {
+  color: var(--ink-3);
+}
+
+.text-success {
+  color: var(--success);
+}
+.text-danger {
+  color: var(--danger);
+}
+.text-warning {
+  color: var(--warning);
+}
+.text-accent {
+  color: var(--accent);
+}
+
+.icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.icon-sm {
+  width: 13px;
+  height: 13px;
+}
+
+.dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--rule-strong);
+}
+.dot-ok {
+  background: var(--success);
+}
+.dot-live {
+  background: var(--success-bright);
+  box-shadow: 0 0 0 3px rgba(53, 192, 138, 0.14);
+}
+.dot-idle {
+  background: var(--rule-strong);
+}
+.dot-rec {
+  background: #e5483e;
+  box-shadow: 0 0 0 3px rgba(229, 72, 62, 0.14);
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

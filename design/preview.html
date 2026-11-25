@@ -1,0 +1,891 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FRS — Signal preview</title>
+    <link rel="stylesheet" href="/design/tokens.css" />
+    <link rel="stylesheet" href="/design/components.css" />
+    <link rel="stylesheet" href="/design/monitor.css" />
+    <link rel="stylesheet" href="/design/records.css" />
+    <link rel="stylesheet" href="/design/activity-system.css" />
+    <link rel="stylesheet" href="/design/login.css" />
+    <link rel="stylesheet" href="/design/responsive.css" />
+  </head>
+  <body>
+    <!-- icon sprite -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
+        <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+        <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
+        <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3"/><path d="M1 14h6M9 8h6M17 16h6"/></symbol>
+        <symbol id="i-bell" viewBox="0 0 24 24"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></symbol>
+        <symbol id="i-power" viewBox="0 0 24 24"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><path d="M12 2v10"/></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15 6.7L3 16"/><path d="M3 21v-5h5"/></symbol>
+        <symbol id="i-volume" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></symbol>
+        <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><path d="m22 9-6 6M16 9l6 6"/></symbol>
+        <symbol id="i-door" viewBox="0 0 24 24"><path d="M4 21h16"/><path d="M6 21V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v17"/><path d="M14 12h.01"/></symbol>
+        <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+        <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+        <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+        <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+        <symbol id="i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54L22 3z"/></symbol>
+        <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3Z"/><circle cx="12" cy="13" r="3"/></symbol>
+        <symbol id="i-camera-off" viewBox="0 0 24 24"><path d="M10.5 5h4L17 8h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V10a2 2 0 0 1 2-2h3l2.5-3Z"/><path d="m2 2 20 20"/></symbol>
+        <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+        <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></symbol>
+        <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M1 9h3M1 15h3M20 9h3M20 15h3"/></symbol>
+        <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6M14 11v6"/></symbol>
+        <symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></symbol>
+        <symbol id="i-log-in" viewBox="0 0 24 24"><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"/><path d="m10 17 5-5-5-5"/><path d="M15 12H3"/></symbol>
+        <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+        <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></symbol>
+        <symbol id="i-eye-off" viewBox="0 0 24 24"><path d="m2 2 20 20"/><path d="M6.7 6.7C3.9 8.6 2 12 2 12s3.5 7 10 7c1.9 0 3.5-.6 4.9-1.4"/><path d="M10.6 5.2A10.9 10.9 0 0 1 12 5c6.5 0 10 7 10 7a17.8 17.8 0 0 1-3.2 4.2"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2"/></symbol>
+        <symbol id="i-scan" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 12h10"/></symbol>
+        <symbol id="i-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+        <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+        <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><path d="M12 20h.01"/></symbol>
+        <symbol id="i-external" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6"/><path d="M10 14 21 3"/></symbol>
+        <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+      </defs>
+    </svg>
+
+    <div class="app" id="app">
+      <header class="masthead">
+        <a class="brand" href="#monitor" data-screen-link="monitor" aria-label="FRS home">
+          <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+            <path d="M4 11V5h6M22 5h6v6M28 21v6h-6M10 27H4v-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+            <circle cx="16" cy="16" r="3.2" fill="var(--accent-light)" stroke="none"/>
+          </svg>
+          <span class="brand-text"><strong>FRS</strong><small>Attendance &amp; Entry</small></span>
+        </a>
+
+        <nav class="nav" aria-label="Primary">
+          <button class="nav-item is-active" data-screen-link="monitor"><span class="nav-index">01</span>Monitor</button>
+          <button class="nav-item" data-screen-link="activity"><span class="nav-index">02</span>Activity</button>
+          <button class="nav-item" data-screen-link="people"><span class="nav-index">03</span>People</button>
+          <button class="nav-item" data-screen-link="attendance"><span class="nav-index">04</span>Attendance</button>
+          <button class="nav-item" data-screen-link="system"><span class="nav-index">05</span>System</button>
+        </nav>
+
+        <div class="mast-actions">
+          <span class="mast-live"><i class="dot dot-live"></i><span class="mono">CAM 01</span></span>
+          <span class="mast-mode" data-mode-label>Attendance</span>
+          <span class="mast-clock mono" data-clock>12:06:48</span>
+          <button class="mast-icon" aria-label="Notifications">
+            <svg class="icon"><use href="#i-bell"></use></svg><i class="notif-dot"></i>
+          </button>
+          <button class="avatar" aria-label="Account menu">AD <svg class="icon"><use href="#i-chevron-down"></use></svg></button>
+          <button class="mobile-menu" id="mobileMenu" aria-label="Open menu" aria-expanded="false">
+            <svg class="icon"><use href="#i-menu"></use></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="statusbar">
+        <div class="status-item"><span class="status-label">System</span><span class="status-value"><i class="dot dot-ok"></i>Operational</span></div>
+        <div class="status-item"><span class="status-label">Mode</span><span class="status-value" data-mode-label>Attendance</span></div>
+        <div class="status-item"><span class="status-label">Relay</span><span class="status-value"><i class="dot dot-idle"></i>Locked</span></div>
+        <div class="status-item"><span class="status-label">Model</span><span class="status-value mono">buffalo_l</span></div>
+        <div class="status-item"><span class="status-label">Last event</span><span class="status-value mono">12:06:48</span></div>
+        <div class="status-spacer"></div>
+        <div class="status-item"><span class="status-label">Uptime</span><span class="status-value mono">04:12:33</span></div>
+      </div>
+
+      <div class="mobile-nav-scrim" id="mobileNavScrim" hidden></div>
+      <nav class="mobile-nav" id="mobileNav" aria-label="Mobile navigation">
+        <button class="is-active" data-screen-link="monitor"><span>01</span>Monitor</button>
+        <button data-screen-link="activity"><span>02</span>Activity</button>
+        <button data-screen-link="people"><span>03</span>People</button>
+        <button data-screen-link="attendance"><span>04</span>Attendance</button>
+        <button data-screen-link="system"><span>05</span>System</button>
+        <button data-screen-link="login"><span>06</span>Login</button>
+      </nav>
+
+      <main class="workspace">
+        <!-- ================= MONITOR ================= -->
+        <section class="screen is-active" data-screen="monitor">
+          <div class="page-head">
+            <div>
+              <div class="page-kicker"><span class="page-index">01</span><span class="kicker-rule"></span><span>Operations</span></div>
+              <h1>Monitor</h1>
+              <p>Real-time recognition, liveness and entry control.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost btn-sm" data-voice-toggle aria-pressed="true">
+                <svg class="icon"><use href="#i-volume"></use></svg><span data-voice-label>Voice on</span>
+              </button>
+              <div class="segmented" data-mode-group role="group" aria-label="Recognition mode">
+                <button class="is-active" data-mode="attendance">Attendance</button>
+                <button data-mode="entry">Entry</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="monitor-grid">
+            <div class="monitor-main">
+              <div class="stage-toolbar">
+                <div class="stage-id"><i class="dot dot-live"></i><strong>CAM 01</strong><span>/</span><span class="label" style="margin:0">Live</span></div>
+                <div class="stage-actions">
+                  <select class="select" aria-label="Camera source">
+                    <option>Camera 0 · Integrated Webcam</option>
+                    <option>Camera 1 · USB Capture</option>
+                    <option>Camera 2 · Virtual Camera</option>
+                  </select>
+                  <button class="btn btn-secondary btn-sm" data-camera-toggle>
+                    <svg class="icon"><use href="#i-power"></use></svg><span data-cam-label>Camera on</span>
+                  </button>
+                  <button class="btn btn-ghost btn-sm">
+                    <svg class="icon"><use href="#i-refresh"></use></svg>Reconnect
+                  </button>
+                </div>
+              </div>
+
+              <div class="video" id="videoStage">
+                <div class="video-scene" aria-hidden="true">
+                  <div class="scene-bg"></div>
+                  <svg class="scene-subject" viewBox="0 0 400 300" preserveAspectRatio="xMidYMax slice">
+                    <defs>
+                      <linearGradient id="headShade" x1="0" y1="0" x2="0.4" y2="1">
+                        <stop offset="0%" stop-color="#1c262a" />
+                        <stop offset="60%" stop-color="#121a1d" />
+                        <stop offset="100%" stop-color="#0a0f11" />
+                      </linearGradient>
+                      <linearGradient id="torsoShade" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#263136" />
+                        <stop offset="55%" stop-color="#151c1f" />
+                        <stop offset="100%" stop-color="#070b0d" />
+                      </linearGradient>
+                      <linearGradient id="hairShade" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="#080d0f" />
+                        <stop offset="100%" stop-color="#11181b" />
+                      </linearGradient>
+                      <filter id="soft" x="-30%" y="-30%" width="160%" height="160%">
+                        <feGaussianBlur stdDeviation="2" />
+                      </filter>
+                    </defs>
+                    <path d="M-10 300 L-10 264 C10 226 62 200 140 190 C162 187 180 185 200 185 C220 185 238 187 260 190 C338 200 390 226 410 264 L410 300 Z" fill="url(#torsoShade)" />
+                    <path d="M186 144 h28 v54 c0 8 -28 8 -28 0 Z" fill="#0e1416" />
+                    <path d="M200 58 C226 58 242 78 242 106 C242 120 238 132 232 142 C224 154 212 162 200 162 C188 162 176 154 168 142 C162 132 158 120 158 106 C158 78 174 58 200 58 Z" fill="url(#headShade)" />
+                    <path d="M158 106 C158 74 176 58 200 58 C224 58 242 74 242 106 C238 84 222 76 200 78 C178 80 162 86 158 106 Z" fill="url(#hairShade)" filter="url(#soft)" />
+                    <path d="M166 96 C170 72 182 62 198 60" stroke="rgba(168,198,208,0.26)" stroke-width="2.5" fill="none" filter="url(#soft)" />
+                    <path d="M44 290 C58 252 94 226 138 214" stroke="rgba(168,198,208,0.1)" stroke-width="3" fill="none" filter="url(#soft)" />
+
+                    <g class="face-mesh" fill="none" stroke="#6b8cff" stroke-width="1" opacity="0.28">
+                      <ellipse cx="200" cy="110" rx="42" ry="52" />
+                      <path d="M159 96 C176 103 224 103 241 96" />
+                      <path d="M158 110 C176 117 224 117 242 110" />
+                      <path d="M162 126 C178 133 222 133 238 126" />
+                      <path d="M172 142 C184 148 216 148 228 142" />
+                      <path d="M200 58 V162" />
+                      <path d="M184 108 L200 126 L216 108" />
+                      <path d="M200 126 V144" />
+                      <path d="M190 144 H210" />
+                    </g>
+                    <g class="face-points" fill="#8fa8ff">
+                      <circle cx="184" cy="108" r="1.6" opacity="0.7" />
+                      <circle cx="216" cy="108" r="1.6" opacity="0.7" />
+                      <circle cx="200" cy="126" r="1.6" opacity="0.55" />
+                      <circle cx="190" cy="144" r="1.4" opacity="0.45" />
+                      <circle cx="210" cy="144" r="1.4" opacity="0.45" />
+                      <circle cx="200" cy="158" r="1.4" opacity="0.4" />
+                    </g>
+                  </svg>
+                </div>
+                <div class="face-box" aria-hidden="true">
+                  <span class="face-label">SARTHAK · 0.842</span>
+                  <i class="tl"></i><i class="tr"></i><i class="bl"></i><i class="br"></i>
+                </div>
+                <div class="scan" aria-hidden="true"></div>
+                <div class="video-hud">
+                  <div class="hud-top">
+                    <div class="hud-stack">
+                      <div class="hud-pill"><i class="dot dot-rec"></i>REC <span class="hud-sep"></span> CAM 01 <span class="hud-sep"></span> <span data-mode-label>Attendance</span></div>
+                      <div class="hud-tag">Simulated feed</div>
+                    </div>
+                    <div class="hud-time mono" data-clock>12:06:48</div>
+                  </div>
+                  <div class="hud-bottom">
+                    <div class="hud-meta">SCRFD · ARCFACE · 68 LM<br /><span class="hud-live">● LIVE</span> · 1920×1080 · 30 FPS</div>
+                    <div class="hud-meta hud-right">LIVENESS 0.94<br /><span class="hud-live">PASS</span> · MARGIN 0.128</div>
+                  </div>
+                </div>
+                <div class="video-off">
+                  <div class="video-off-icon"><svg class="icon"><use href="#i-camera-off"></use></svg></div>
+                  <h3>Camera in standby</h3>
+                  <p>Webcam hardware is powered down to preserve privacy and prevent continuous streaming.</p>
+                  <button class="btn btn-primary btn-sm" data-camera-toggle>
+                    <svg class="icon"><use href="#i-power"></use></svg>Turn camera on
+                  </button>
+                </div>
+                <div class="video-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+              </div>
+
+              <div class="stat-strip">
+                <div class="stat"><span>Check-ins today</span><strong class="mono">07</strong><small>Unique verified members</small></div>
+                <div class="stat"><span>Registered gallery</span><strong class="mono">07</strong><small>Enrolled identity profiles</small></div>
+                <div class="stat"><span>Turnstile relay</span><strong>Locked</strong><small>Simulated relay</small></div>
+                <div class="stat"><span>Vision hardware</span><strong>Cam 0</strong><small>640×480 · 30 fps · Active</small></div>
+              </div>
+              <p class="stage-note">Detection, pose validation, liveness scoring and ArcFace matching run per frame. Video never leaves this machine.</p>
+            </div>
+
+            <aside class="monitor-rail" aria-label="Decision, gate and recent events">
+              <section class="decision-panel">
+                <div class="decision-top">
+                  <span class="label-inverse">Current decision</span>
+                  <span class="chip chip-success-dark"><svg class="icon"><use href="#i-check"></use></svg>Authorized</span>
+                </div>
+                <div class="decision-person">
+                  <div class="decision-avatar">S</div>
+                  <div><h2>Sarthak</h2><p>Staff · s9</p></div>
+                </div>
+                <div class="decision-score">
+                  <div>
+                    <strong>0.842</strong>
+                    <span>Cosine similarity</span>
+                  </div>
+                  <div class="meter"><i style="width:84.2%"></i><b style="left:65%"></b></div>
+                  <div class="meter-scale"><span>0.0</span><span>threshold 0.65</span><span>1.0</span></div>
+                </div>
+                <div class="decision-meta">
+                  <div><span>Liveness</span><b>0.94</b></div>
+                  <div><span>Margin</span><b>0.128</b></div>
+                  <div><span>Time</span><b>12:06:48</b></div>
+                </div>
+                <p class="decision-reason">Biometric match confirmed. Gate released for 3 seconds.</p>
+              </section>
+
+              <section class="panel">
+                <div class="panel-head"><h3>Simulated turnstile</h3><span class="chip chip-success">Unlocked</span></div>
+                <div class="gate-row">
+                  <div class="gate-icon"><svg class="icon"><use href="#i-door"></use></svg></div>
+                  <div class="gate-copy"><strong>Gate released</strong><p>Auto-locks in 3.0 s</p></div>
+                  <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-key"></use></svg>Manual unlock</button>
+                </div>
+                <div class="countdown"><i></i></div>
+                <p class="panel-note"><i class="dot dot-idle"></i>Simulated relay · emergency exit independent</p>
+              </section>
+
+              <section class="panel events-panel">
+                <div class="panel-head"><h3>Recent events</h3><a href="#activity" data-screen-link="activity">View log →</a></div>
+                <ul class="event-list">
+                  <li class="event-row"><span class="event-avatar">S</span><div class="event-main"><strong>Sarthak</strong><small>12:06:48 · Attendance</small></div><span class="chip chip-success">Allow</span><b class="event-score">0.842</b></li>
+                  <li class="event-row"><span class="event-avatar">N</span><div class="event-main"><strong>Neelam</strong><small>12:04:22 · Attendance</small></div><span class="chip chip-success">Allow</span><b class="event-score">0.811</b></li>
+                  <li class="event-row"><span class="event-avatar">?</span><div class="event-main"><strong>Unidentified face</strong><small>12:01:07 · Entry</small></div><span class="chip chip-danger">Deny</span><b class="event-score">—</b></li>
+                  <li class="event-row"><span class="event-avatar">S</span><div class="event-main"><strong>Shubham</strong><small>11:58:41 · Attendance</small></div><span class="chip chip-success">Allow</span><b class="event-score">0.798</b></li>
+                  <li class="event-row"><span class="event-avatar">R</span><div class="event-main"><strong>Raj</strong><small>11:54:12 · Entry</small></div><span class="chip chip-warning">Gating</span><b class="event-score">0.641</b></li>
+                </ul>
+              </section>
+            </aside>
+          </div>
+        </section>
+
+        <!-- ================= PEOPLE ================= -->
+        <section class="screen" data-screen="people">
+          <div class="page-head">
+            <div>
+              <div class="page-kicker"><span class="page-index">03</span><span class="kicker-rule"></span><span>Records</span></div>
+              <h1>People</h1>
+              <p>Enrolled identities and their biometric capture status.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-download"></use></svg>Export</button>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-plus"></use></svg>Add person</button>
+            </div>
+          </div>
+
+          <div class="toolbar">
+            <div class="search">
+              <svg class="icon"><use href="#i-search"></use></svg>
+              <input type="search" placeholder="Search name or ID…" aria-label="Search people" />
+            </div>
+            <div class="filter-chips" data-chip-group>
+              <button class="chip-filter is-active">All <span>7</span></button>
+              <button class="chip-filter">Enrolled <span>5</span></button>
+              <button class="chip-filter">Incomplete <span>2</span></button>
+            </div>
+            <div class="toolbar-right">
+              <select class="select" aria-label="Filter by role">
+                <option>All roles</option>
+                <option>Staff</option>
+                <option>Leader</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="table-wrap">
+              <table class="data">
+                <thead>
+                  <tr>
+                    <th>Person</th>
+                    <th>Role</th>
+                    <th>Captures</th>
+                    <th>Added</th>
+                    <th>Last seen</th>
+                    <th class="th-action"><span class="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr data-person-row data-name="Sarthak" data-id="s9" data-role="Staff" data-initials="SA" data-captures="5">
+                    <td><div class="person-cell"><span class="person-avatar">SA</span><div><div class="person-name">Sarthak</div><div class="person-id">s9</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span>5/5</span></div></td>
+                    <td class="mono">03 Nov 2026</td>
+                    <td>2 min ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Ayush" data-id="a097" data-role="Leader" data-initials="AY" data-captures="5">
+                    <td><div class="person-cell"><span class="person-avatar">AY</span><div><div class="person-name">Ayush</div><div class="person-id">a097</div></div></div></td>
+                    <td>Leader</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span>5/5</span></div></td>
+                    <td class="mono">03 Nov 2026</td>
+                    <td>14 min ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Neelam" data-id="n75" data-role="Staff" data-initials="NE" data-captures="5">
+                    <td><div class="person-cell"><span class="person-avatar">NE</span><div><div class="person-name">Neelam</div><div class="person-id">n75</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span>5/5</span></div></td>
+                    <td class="mono">04 Nov 2026</td>
+                    <td>22 min ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Shubham" data-id="s88" data-role="Staff" data-initials="SH" data-captures="5">
+                    <td><div class="person-cell"><span class="person-avatar">SH</span><div><div class="person-name">Shubham</div><div class="person-id">s88</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span>5/5</span></div></td>
+                    <td class="mono">04 Nov 2026</td>
+                    <td>3 h ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Dilip" data-id="d121" data-role="Staff" data-initials="DI" data-captures="5">
+                    <td><div class="person-cell"><span class="person-avatar">DI</span><div><div class="person-name">Dilip</div><div class="person-id">d121</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></span><span>5/5</span></div></td>
+                    <td class="mono">03 Nov 2026</td>
+                    <td>1 h ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Avanish" data-id="a10" data-role="Staff" data-initials="AV" data-captures="4">
+                    <td><div class="person-cell"><span class="person-avatar">AV</span><div><div class="person-name">Avanish</div><div class="person-id">a10</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i><i></i></span><span>4/5</span></div></td>
+                    <td class="mono">03 Nov 2026</td>
+                    <td>Yesterday</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                  <tr data-person-row data-name="Raj" data-id="r12" data-role="Staff" data-initials="RA" data-captures="3">
+                    <td><div class="person-cell"><span class="person-avatar">RA</span><div><div class="person-name">Raj</div><div class="person-id">r12</div></div></div></td>
+                    <td>Staff</td>
+                    <td><div class="captures"><span class="dots"><i class="on"></i><i class="on"></i><i class="on"></i><i></i><i></i></span><span>3/5</span></div></td>
+                    <td class="mono">03 Nov 2026</td>
+                    <td>2 days ago</td>
+                    <td class="td-action"><svg class="icon"><use href="#i-chevron-right"></use></svg></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-foot"><span>7 profiles · 5 fully enrolled</span><span class="mono">Last sync 12:06:48</span></div>
+          </div>
+        </section>
+        <!-- ================= ATTENDANCE ================= -->
+        <section class="screen" data-screen="attendance">
+          <div class="page-head">
+            <div>
+              <div class="page-kicker"><span class="page-index">04</span><span class="kicker-rule"></span><span>Records</span></div>
+              <h1>Attendance</h1>
+              <p>Daily presence, punctuality and exportable records.</p>
+            </div>
+            <div class="page-actions">
+              <div class="date-field">
+                <svg class="icon"><use href="#i-calendar"></use></svg>
+                <input type="text" value="14 Nov 2026" aria-label="Attendance date" readonly />
+              </div>
+              <button class="btn btn-secondary"><svg class="icon"><use href="#i-download"></use></svg>Export CSV</button>
+            </div>
+          </div>
+
+          <div class="metric-band">
+            <div class="metric"><span>Present</span><strong class="mono">07</strong><small>of 7 enrolled profiles</small></div>
+            <div class="metric"><span>On time</span><strong class="mono">05</strong><small>first entry before 10:00</small></div>
+            <div class="metric"><span>Late</span><strong class="mono">02</strong><small>first entry after 10:00</small></div>
+            <div class="metric"><span>Attendance rate</span><strong class="mono">86<em>%</em></strong><small>7-day average 82%</small></div>
+          </div>
+
+          <div class="charts">
+            <section class="panel chart">
+              <div class="chart-head">
+                <div><h3>Check-in distribution</h3><p>First entry per person, by hour</p></div>
+                <div class="chart-range"><button class="is-active">Today</button><button>7 days</button></div>
+              </div>
+              <div class="chart-plot">
+                <div class="grid-lines">
+                  <i style="bottom:0"></i><span style="bottom:0">0</span>
+                  <i style="bottom:50%"></i><span style="bottom:50%">1</span>
+                  <i style="bottom:100%"></i><span style="bottom:100%">2</span>
+                </div>
+                <div class="bars">
+                  <div class="bar" style="height:2px" data-value="0"><span>06</span></div>
+                  <div class="bar" style="height:50%" data-value="1"><span>07</span></div>
+                  <div class="bar is-peak" style="height:100%" data-value="2"><span>08</span></div>
+                  <div class="bar is-peak" style="height:100%" data-value="2"><span>09</span></div>
+                  <div class="bar" style="height:50%" data-value="1"><span>10</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>11</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>12</span></div>
+                  <div class="bar" style="height:50%" data-value="1"><span>13</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>14</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>15</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>16</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>17</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>18</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>19</span></div>
+                  <div class="bar" style="height:2px" data-value="0"><span>20</span></div>
+                </div>
+              </div>
+            </section>
+
+            <section class="panel chart">
+              <div class="chart-head">
+                <div><h3>7-day trend</h3><p>Attendance rate, all profiles</p></div>
+                <span class="chip chip-accent">+4.2%</span>
+              </div>
+              <div class="trend-wrap">
+                <svg viewBox="0 0 320 140" role="img" aria-label="Attendance rate over the last seven days">
+                  <defs>
+                    <linearGradient id="trendFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#1F4BD8" stop-opacity="0.18" />
+                      <stop offset="100%" stop-color="#1F4BD8" stop-opacity="0" />
+                    </linearGradient>
+                  </defs>
+                  <line x1="10" y1="20" x2="310" y2="20" stroke="#DCE0DD" stroke-dasharray="2 4" />
+                  <line x1="10" y1="50" x2="310" y2="50" stroke="#DCE0DD" stroke-dasharray="2 4" />
+                  <line x1="10" y1="80" x2="310" y2="80" stroke="#DCE0DD" stroke-dasharray="2 4" />
+                  <line x1="10" y1="110" x2="310" y2="110" stroke="#DCE0DD" stroke-dasharray="2 4" />
+                  <line x1="10" y1="130" x2="310" y2="130" stroke="#DCE0DD" />
+                  <path d="M10,36.4 C35,36.4 35,29.2 60,29.2 C85,29.2 85,32.8 110,32.8 C135,32.8 135,24.4 160,24.4 C185,24.4 185,26.8 210,26.8 C235,26.8 235,53.2 260,53.2 C285,53.2 285,43.6 310,43.6 L310,130 L10,130 Z" fill="url(#trendFill)" />
+                  <path d="M10,36.4 C35,36.4 35,29.2 60,29.2 C85,29.2 85,32.8 110,32.8 C135,32.8 135,24.4 160,24.4 C185,24.4 185,26.8 210,26.8 C235,26.8 235,53.2 260,53.2 C285,53.2 285,43.6 310,43.6" fill="none" stroke="#1F4BD8" stroke-width="2" stroke-linecap="round" />
+                  <circle cx="10" cy="36.4" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="60" cy="29.2" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="110" cy="32.8" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="160" cy="24.4" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="210" cy="26.8" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="260" cy="53.2" r="3" fill="#fff" stroke="#1F4BD8" stroke-width="2" />
+                  <circle cx="310" cy="43.6" r="4" fill="#1F4BD8" />
+                </svg>
+                <div class="trend-labels"><span>Mon</span><span>Tue</span><span>Wed</span><span>Thu</span><span>Fri</span><span>Sat</span><span>Sun</span></div>
+                <div class="trend-stat"><strong>82%</strong><span>average over 7 days</span></div>
+              </div>
+            </section>
+          </div>
+
+          <div class="section-head">
+            <span class="num">04</span>
+            <div><h2>Records</h2><p>Verified presence for 14 November 2026.</p></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Attendance log</h3>
+              <div class="panel-head-actions">
+                <div class="search search-sm"><svg class="icon"><use href="#i-search"></use></svg><input type="search" placeholder="Search person…" aria-label="Search attendance" /></div>
+                <select class="select" aria-label="Filter attendance" style="height:32px;font-size:10px">
+                  <option>All records</option>
+                  <option>On time</option>
+                  <option>Late</option>
+                </select>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data">
+                <thead>
+                  <tr><th>Person</th><th>First in</th><th>Last seen</th><th>Source</th><th>Status</th></tr>
+                </thead>
+                <tbody>
+                  <tr><td><div class="person-cell"><span class="person-avatar">SA</span><div><div class="person-name">Sarthak</div><div class="person-id">s9</div></div></div></td><td class="mono">08:42</td><td class="mono">17:05</td><td>Camera · face</td><td><span class="chip chip-success">On time</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">AY</span><div><div class="person-name">Ayush</div><div class="person-id">a097</div></div></div></td><td class="mono">08:55</td><td class="mono">16:48</td><td>Camera · face</td><td><span class="chip chip-success">On time</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">NE</span><div><div class="person-name">Neelam</div><div class="person-id">n75</div></div></div></td><td class="mono">09:02</td><td class="mono">17:12</td><td>Camera · face</td><td><span class="chip chip-success">On time</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">AV</span><div><div class="person-name">Avanish</div><div class="person-id">a10</div></div></div></td><td class="mono">08:31</td><td class="mono">15:40</td><td>Camera · face</td><td><span class="chip chip-success">On time</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">RA</span><div><div class="person-name">Raj</div><div class="person-id">r12</div></div></div></td><td class="mono">09:18</td><td class="mono">16:22</td><td>Camera · face</td><td><span class="chip chip-success">On time</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">DI</span><div><div class="person-name">Dilip</div><div class="person-id">d121</div></div></div></td><td class="mono">10:14</td><td class="mono">17:30</td><td>Camera · face</td><td><span class="chip chip-warning">Late</span></td></tr>
+                  <tr><td><div class="person-cell"><span class="person-avatar">SH</span><div><div class="person-name">Shubham</div><div class="person-id">s88</div></div></div></td><td class="mono">10:22</td><td class="mono">17:44</td><td>Camera · face</td><td><span class="chip chip-warning">Late</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-foot"><span>7 records · 5 on time · 2 late</span><span class="mono">All times local</span></div>
+          </div>
+        </section>
+        <!-- ================= ACTIVITY ================= -->
+        <section class="screen" data-screen="activity">
+          <div class="page-head">
+            <div>
+              <div class="page-kicker"><span class="page-index">02</span><span class="kicker-rule"></span><span>Operations</span></div>
+              <h1>Activity</h1>
+              <p>Every decision, score and relay event in one audit trail.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost btn-sm"><i class="dot dot-live"></i>Live tail</button>
+              <button class="btn btn-secondary"><svg class="icon"><use href="#i-download"></use></svg>Export CSV</button>
+            </div>
+          </div>
+
+          <div class="mini-stats">
+            <div class="mini-stat"><span>Allowed</span><strong>128</strong><small class="text-success">+12 today</small></div>
+            <div class="mini-stat"><span>Denied</span><strong>09</strong><small>0.7% of attempts</small></div>
+            <div class="mini-stat"><span>Gating</span><strong>04</strong><small>margin below cutoff</small></div>
+            <div class="mini-stat"><span>Median score</span><strong>0.812</strong><small>last 24 hours</small></div>
+          </div>
+
+          <div class="filterbar">
+            <div class="filter-chips" data-chip-group>
+              <button class="chip-filter is-active">All</button>
+              <button class="chip-filter">Allow</button>
+              <button class="chip-filter">Deny</button>
+              <button class="chip-filter">Gating</button>
+            </div>
+            <div class="search search-sm"><svg class="icon"><use href="#i-search"></use></svg><input type="search" placeholder="Search person or ID…" aria-label="Search events" /></div>
+            <select class="select" aria-label="Filter by mode"><option>All modes</option><option>Attendance</option><option>Entry</option></select>
+            <select class="select" aria-label="Filter by time"><option>Last 24 hours</option><option>Last 7 days</option><option>All time</option></select>
+            <button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-filter"></use></svg>More filters</button>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <h3>Decision log</h3>
+              <span class="label" style="letter-spacing:.04em">Showing 10 of 141 events</span>
+            </div>
+            <div class="table-wrap">
+              <table class="data log-table">
+                <thead>
+                  <tr><th>Time</th><th>Person</th><th>Mode</th><th>Decision</th><th>Score</th><th>Margin</th><th>Liveness</th><th class="th-action"><span class="sr-only">Detail</span></th></tr>
+                </thead>
+                <tbody>
+                  <tr class="log-row" data-expand data-score="0.842" data-margin="0.128" data-liveness="0.94" data-note="Match above attendance threshold (0.55). Margin above 0.10. Liveness above 0.50. Attendance recorded once for 14 Nov 2026.">
+                    <td class="mono">12:06:48</td><td><div class="person-cell"><span class="person-avatar">SA</span><div><div class="person-name">Sarthak</div><div class="person-id">s9</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.842</td><td class="mono">0.128</td><td class="mono">0.94</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.811" data-margin="0.102" data-liveness="0.91" data-note="Match above attendance threshold (0.55). Liveness passed. Attendance recorded for Neelam.">
+                    <td class="mono">12:04:22</td><td><div class="person-cell"><span class="person-avatar">NE</span><div><div class="person-name">Neelam</div><div class="person-id">n75</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.811</td><td class="mono">0.102</td><td class="mono">0.91</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="—" data-margin="—" data-liveness="0.38" data-note="No gallery match above 0.35. Liveness also below the 0.50 cutoff. Entry denied by policy; no attendance record created.">
+                    <td class="mono">12:01:07</td><td><div class="person-cell"><span class="person-avatar">?</span><div><div class="person-name">Unidentified face</div><div class="person-id">no match</div></div></div></td><td>Entry</td><td><span class="chip chip-danger">Deny</span></td><td class="mono">—</td><td class="mono">—</td><td class="mono">0.38</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.798" data-margin="0.094" data-liveness="0.96" data-note="Match above attendance threshold (0.55). Attendance recorded for Shubham.">
+                    <td class="mono">11:58:41</td><td><div class="person-cell"><span class="person-avatar">SH</span><div><div class="person-name">Shubham</div><div class="person-id">s88</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.798</td><td class="mono">0.094</td><td class="mono">0.96</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.641" data-margin="0.031" data-liveness="0.88" data-note="Score is above the entry threshold (0.65) but margin is below 0.10. Gating withheld the relay pending a second frame.">
+                    <td class="mono">11:54:12</td><td><div class="person-cell"><span class="person-avatar">RA</span><div><div class="person-name">Raj</div><div class="person-id">r12</div></div></div></td><td>Entry</td><td><span class="chip chip-warning">Gating</span></td><td class="mono">0.641</td><td class="mono">0.031</td><td class="mono">0.88</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.877" data-margin="0.151" data-liveness="0.97" data-note="Strong match. Attendance recorded for Ayush.">
+                    <td class="mono">11:49:36</td><td><div class="person-cell"><span class="person-avatar">AY</span><div><div class="person-name">Ayush</div><div class="person-id">a097</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.877</td><td class="mono">0.151</td><td class="mono">0.97</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.612" data-margin="0.022" data-liveness="0.93" data-note="Score below the entry threshold (0.65). Entry denied; the relay was never released.">
+                    <td class="mono">11:42:03</td><td><div class="person-cell"><span class="person-avatar">DI</span><div><div class="person-name">Dilip</div><div class="person-id">d121</div></div></div></td><td>Entry</td><td><span class="chip chip-danger">Deny</span></td><td class="mono">0.612</td><td class="mono">0.022</td><td class="mono">0.93</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.803" data-margin="0.119" data-liveness="0.95" data-note="Match above attendance threshold (0.55). Attendance recorded for Avanish.">
+                    <td class="mono">11:38:55</td><td><div class="person-cell"><span class="person-avatar">AV</span><div><div class="person-name">Avanish</div><div class="person-id">a10</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.803</td><td class="mono">0.119</td><td class="mono">0.95</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="—" data-margin="—" data-liveness="0.41" data-note="No gallery match. Liveness below the 0.50 cutoff. Entry denied by policy.">
+                    <td class="mono">11:31:20</td><td><div class="person-cell"><span class="person-avatar">?</span><div><div class="person-name">Unidentified face</div><div class="person-id">no match</div></div></div></td><td>Entry</td><td><span class="chip chip-danger">Deny</span></td><td class="mono">—</td><td class="mono">—</td><td class="mono">0.41</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                  <tr class="log-row" data-expand data-score="0.861" data-margin="0.133" data-liveness="0.96" data-note="Strong match. Attendance recorded for Sarthak.">
+                    <td class="mono">11:27:44</td><td><div class="person-cell"><span class="person-avatar">SA</span><div><div class="person-name">Sarthak</div><div class="person-id">s9</div></div></div></td><td>Attendance</td><td><span class="chip chip-success">Allow</span></td><td class="mono">0.861</td><td class="mono">0.133</td><td class="mono">0.96</td><td class="td-action"><svg class="icon icon-chevron"><use href="#i-chevron-down"></use></svg></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="table-foot"><span>10 of 141 events · newest first</span><span class="mono">Click a row to inspect the decision</span></div>
+          </div>
+        </section>
+        <!-- ================= SYSTEM ================= -->
+        <section class="screen" data-screen="system">
+          <div class="page-head">
+            <div>
+              <div class="page-kicker"><span class="page-index">05</span><span class="kicker-rule"></span><span>Configuration</span></div>
+              <h1>System</h1>
+              <p>Operating mode, recognition thresholds and local data.</p>
+            </div>
+            <div class="page-actions">
+              <button class="btn btn-ghost btn-sm"><svg class="icon"><use href="#i-refresh"></use></svg>Reset defaults</button>
+              <button class="btn btn-primary"><svg class="icon"><use href="#i-check"></use></svg>Save changes</button>
+            </div>
+          </div>
+
+          <div class="settings-layout">
+            <nav class="settings-nav" aria-label="Settings sections">
+              <a href="#sys-mode" class="is-active"><span>01</span>Operating mode</a>
+              <a href="#sys-recognition"><span>02</span>Recognition</a>
+              <a href="#sys-camera"><span>03</span>Camera</a>
+              <a href="#sys-data"><span>04</span>Data</a>
+              <a href="#sys-security"><span>05</span>Security</a>
+            </nav>
+
+            <div class="settings-content">
+              <section class="settings-section" id="sys-mode">
+                <div class="section-head">
+                  <span class="num">01</span>
+                  <div><h2>Operating mode</h2><p>Choose how recognition is applied. The mode is global and applies immediately.</p></div>
+                </div>
+                <div class="mode-cards">
+                  <button class="mode-card is-active" data-mode-card="attendance">
+                    <span class="radio"></span>
+                    <span class="chip chip-accent">Active</span>
+                    <h3>Attendance</h3>
+                    <p>Marks presence for every verified member. A failed match is logged but does not affect the relay.</p>
+                  </button>
+                  <button class="mode-card" data-mode-card="entry">
+                    <span class="radio"></span>
+                    <h3>Entry</h3>
+                    <p>Requires a strict match and liveness pass before releasing the turnstile. Failed or uncertain matches deny entry.</p>
+                  </button>
+                </div>
+              </section>
+
+              <section class="settings-section" id="sys-recognition">
+                <div class="section-head">
+                  <span class="num">02</span>
+                  <div><h2>Recognition thresholds</h2><p>Calibrated from experiment E2. Changes apply to the next decision.</p></div>
+                </div>
+                <div class="settings-table">
+                  <div class="setting-row">
+                    <div class="setting-copy"><strong>Attendance threshold</strong><p>Minimum cosine similarity to mark attendance.</p></div>
+                    <input type="range" id="tauAttendance" min="0.30" max="0.90" step="0.01" value="0.55" style="--fill:41.7%" aria-label="Attendance threshold" />
+                    <input class="setting-value" data-range-out="tauAttendance" value="0.55" aria-label="Attendance threshold value" />
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy"><strong>Entry threshold</strong><p>Minimum cosine similarity to release the turnstile.</p></div>
+                    <input type="range" id="tauEntry" min="0.30" max="0.90" step="0.01" value="0.65" style="--fill:58.3%" aria-label="Entry threshold" />
+                    <input class="setting-value" data-range-out="tauEntry" value="0.65" aria-label="Entry threshold value" />
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy"><strong>Margin delta</strong><p>Required gap between the best and second-best match.</p></div>
+                    <input type="range" id="marginDelta" min="0.01" max="0.30" step="0.01" value="0.10" style="--fill:31%" aria-label="Margin delta" />
+                    <input class="setting-value" data-range-out="marginDelta" value="0.10" aria-label="Margin delta value" />
+                  </div>
+                  <div class="setting-row">
+                    <div class="setting-copy"><strong>Passive liveness</strong><p>Minimum liveness score accepted without an active challenge.</p></div>
+                    <input type="range" id="passiveThreshold" min="0.30" max="0.90" step="0.01" value="0.50" style="--fill:33.3%" aria-label="Passive liveness threshold" />
+                    <input class="setting-value" data-range-out="passiveThreshold" value="0.50" aria-label="Passive liveness value" />
+                  </div>
+                </div>
+              </section>
+
+              <section class="settings-section" id="sys-camera">
+                <div class="section-head">
+                  <span class="num">03</span>
+                  <div><h2>Camera</h2><p>The backend owns the camera. The browser only receives the stream.</p></div>
+                </div>
+                <div class="settings-rows">
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Source</strong><p>Device used for recognition and enrollment.</p></div>
+                    <select class="select" aria-label="Camera source"><option>Camera 0 · Integrated Webcam</option><option>Camera 1 · USB Capture</option><option>Camera 2 · Virtual Camera</option></select>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Capture resolution</strong><p>Frames are resized before detection.</p></div>
+                    <span class="value">640 × 480</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Frame rate</strong><p>Processing target for the recognition loop.</p></div>
+                    <span class="value">30 fps</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Mirror preview</strong><p>Flips the stream for operator familiarity. Does not affect matching.</p></div>
+                    <span class="chip chip-success">Enabled</span>
+                  </div>
+                </div>
+              </section>
+
+              <section class="settings-section" id="sys-data">
+                <div class="section-head">
+                  <span class="num">04</span>
+                  <div><h2>Data</h2><p>Everything is stored locally in SQLite. No cloud services are used.</p></div>
+                </div>
+                <div class="settings-rows">
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Database</strong><p>data/frs.db · WAL mode</p></div>
+                    <span class="value">3.4 MB</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Identity profiles</strong><p>People and their face embeddings.</p></div>
+                    <span class="value">7 profiles · 33 embeddings</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Decision log</strong><p>Every recognition attempt with scores.</p></div>
+                    <span class="value">141 events</span>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Attendance records</strong><p>One row per person per day.</p></div>
+                    <span class="value">42 records</span>
+                  </div>
+                </div>
+                <div class="danger-actions" style="margin-top:14px">
+                  <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-download"></use></svg>Export database</button>
+                  <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-upload"></use></svg>Backup now</button>
+                </div>
+              </section>
+
+              <section class="settings-section" id="sys-security">
+                <div class="section-head">
+                  <span class="num">05</span>
+                  <div><h2>Security</h2><p>The API binds to localhost and requires administrator authentication.</p></div>
+                </div>
+                <div class="settings-rows">
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Administrator password</strong><p>Last changed 01 November 2026.</p></div>
+                    <button class="btn btn-secondary btn-sm"><svg class="icon"><use href="#i-lock"></use></svg>Change password</button>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Session timeout</strong><p>Idle sessions are invalidated automatically.</p></div>
+                    <select class="select" aria-label="Session timeout"><option>8 hours</option><option>4 hours</option><option>1 hour</option></select>
+                  </div>
+                  <div class="settings-row">
+                    <div class="settings-row-copy"><strong>Failed-login lockout</strong><p>Five failed attempts lock the account for 60 seconds.</p></div>
+                    <span class="value">5 attempts / 60 s</span>
+                  </div>
+                </div>
+
+                <div class="danger-zone">
+                  <h3>Danger zone</h3>
+                  <p>These actions are irreversible. Export a backup before clearing local data.</p>
+                  <div class="danger-actions">
+                    <button class="btn btn-danger btn-sm"><svg class="icon"><use href="#i-trash"></use></svg>Clear event log</button>
+                    <button class="btn btn-danger btn-sm"><svg class="icon"><use href="#i-database"></use></svg>Reset database</button>
+                  </div>
+                </div>
+              </section>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- ================= LOGIN ================= -->
+      <section class="screen screen-login" data-screen="login">
+        <div class="login">
+          <div class="login-brand">
+            <a class="brand" href="#monitor" data-screen-link="monitor" aria-label="FRS home">
+              <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+                <path d="M4 11V5h6M22 5h6v6M28 21v6h-6M10 27H4v-6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+                <circle cx="16" cy="16" r="3.2" fill="var(--accent-light)" stroke="none"/>
+              </svg>
+              <span class="brand-text"><strong>FRS</strong><small>Attendance &amp; Entry</small></span>
+            </a>
+
+            <div class="login-copy">
+              <div class="login-kicker">FRS / Access &amp; Attendance</div>
+              <h1>Presence,<br /><em>verified.</em></h1>
+              <p>Local face recognition for attendance and controlled entry. No cloud, no cards, no ambiguity.</p>
+              <div class="login-lines">
+                <div class="login-line"><i class="dot dot-live"></i> CAMERA 01 <b>ONLINE</b></div>
+                <div class="login-line"><i class="dot dot-ok"></i> MODEL BUFFALO_L <b>LOCAL</b></div>
+                <div class="login-line"><i class="dot dot-ok"></i> DATA STORE <b>SQLITE / LOCAL</b></div>
+              </div>
+            </div>
+
+            <div class="login-foot"><span>FRS v1.0</span><span>LOCALHOST ONLY</span><span>© 2026</span></div>
+            <div class="login-graphic" aria-hidden="true"></div>
+            <div class="login-corners" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          </div>
+
+          <div class="login-form-side">
+            <form class="login-form" id="loginForm">
+              <div class="login-kicker">Administrator</div>
+              <h2>Sign in</h2>
+              <p>Administrator access to this localhost instance.</p>
+              <div class="field">
+                <label for="password">Password</label>
+                <div class="password-wrap">
+                  <input type="password" id="password" placeholder="Enter your password" autocomplete="current-password" />
+                  <button type="button" class="password-toggle" id="pwToggle" aria-label="Show password">
+                    <svg class="icon"><use href="#i-eye"></use></svg>
+                  </button>
+                </div>
+              </div>
+              <button class="btn btn-primary" type="submit"><svg class="icon"><use href="#i-log-in"></use></svg>Sign in</button>
+              <div class="login-note">
+                <svg class="icon"><use href="#i-shield"></use></svg>
+                <span>Session stays on this machine. Face data and embeddings never leave localhost.</span>
+              </div>
+              <div class="login-meta"><span>FRS v1.0</span><span>CAMERA INDEX 0</span><span>LOCAL TIME <b data-clock>12:06:48</b></span></div>
+            </form>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- person detail sheet -->
+    <div class="sheet-scrim" data-sheet-close></div>
+    <aside class="sheet" id="personSheet" aria-label="Person record" aria-hidden="true">
+      <div class="sheet-head">
+        <h2>Person record</h2>
+        <button class="sheet-close" data-sheet-close aria-label="Close person record">
+          <svg class="icon"><use href="#i-x"></use></svg>
+        </button>
+      </div>
+      <div class="sheet-body">
+        <div class="sheet-person">
+          <div class="sheet-avatar" id="sheetInitials">SA</div>
+          <div>
+            <h3 id="sheetName">Sarthak</h3>
+            <p><span id="sheetId">s9</span> · <span id="sheetRole">Staff</span></p>
+          </div>
+        </div>
+
+        <div class="sheet-section">
+          <div class="sheet-section-head"><h4>Face captures</h4><span class="chip chip-success" id="sheetCaptureChip">5 / 5</span></div>
+          <div class="capture-grid" id="captureGrid">
+            <div class="capture"><span class="capture-index">01</span></div>
+            <div class="capture"><span class="capture-index">02</span></div>
+            <div class="capture"><span class="capture-index">03</span></div>
+            <div class="capture"><span class="capture-index">04</span></div>
+            <div class="capture"><span class="capture-index">05</span></div>
+          </div>
+          <div class="sheet-progress"><div class="track"><i id="sheetProgress"></i></div><span id="sheetCaptures">5 of 5 captures</span></div>
+        </div>
+
+        <div class="sheet-section">
+          <div class="sheet-section-head"><h4>Record</h4></div>
+          <div class="sheet-rows">
+            <div class="sheet-row"><span>Person ID</span><b id="sheetRowId">s9</b></div>
+            <div class="sheet-row"><span>Role</span><b id="sheetRowRole">Staff</b></div>
+            <div class="sheet-row"><span>Added</span><b>03 Nov 2026</b></div>
+            <div class="sheet-row"><span>Last seen</span><b>2 min ago</b></div>
+            <div class="sheet-row"><span>Embedding</span><b>float32[512] · L2</b></div>
+          </div>
+        </div>
+
+        <div class="sheet-section">
+          <div class="sheet-section-head"><h4>Actions</h4></div>
+          <div class="sheet-actions">
+            <button class="btn btn-primary"><svg class="icon"><use href="#i-camera"></use></svg>Capture more</button>
+            <button class="btn btn-secondary"><svg class="icon"><use href="#i-upload"></use></svg>Upload photo</button>
+          </div>
+          <div class="sheet-danger">
+            <button class="btn btn-danger"><svg class="icon"><use href="#i-trash"></use></svg>Remove person</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <div class="dock" role="tablist" aria-label="Preview screens">
+      <span class="dock-label">Signal preview</span>
+      <button class="is-active" data-screen-link="monitor" role="tab"><svg class="icon"><use href="#i-monitor"></use></svg><span>Monitor</span></button>
+      <button data-screen-link="activity" role="tab"><svg class="icon"><use href="#i-activity"></use></svg><span>Activity</span></button>
+      <button data-screen-link="people" role="tab"><svg class="icon"><use href="#i-users"></use></svg><span>People</span></button>
+      <button data-screen-link="attendance" role="tab"><svg class="icon"><use href="#i-calendar"></use></svg><span>Attendance</span></button>
+      <button data-screen-link="system" role="tab"><svg class="icon"><use href="#i-sliders"></use></svg><span>System</span></button>
+      <button data-screen-link="login" role="tab"><svg class="icon"><use href="#i-log-in"></use></svg><span>Login</span></button>
+    </div>
+
+    <script src="/design/preview.js"></script>
+  </body>
+</html>

@@ -2,11 +2,9 @@ import axios, { AxiosInstance } from "axios";
 
 const getApiBase = () => {
   if (typeof window !== "undefined") {
-    if (window.location.port === "8000" || window.location.port === "") {
-      return "/api";
-    }
-    const host = window.location.hostname || "localhost";
-    return `http://${host}:8000/api`;
+    // Use relative /api so requests go through the Vite dev proxy
+    // (localhost:5173/5174 → backend:8000) and avoid CORS entirely.
+    return "/api";
   }
   return "http://localhost:8000/api";
 };
@@ -27,6 +25,24 @@ export interface SystemStats {
   mode: string;
   door_state: string;
   camera_active: boolean;
+  cameras_active: number;
+  cameras_total: number;
+}
+
+export interface CameraStatus {
+  id: string;
+  label: string;
+  index: number | string;
+  entry: boolean;
+  auto_start: boolean;
+  active: boolean;
+  fps: number;
+  width: number;
+  height: number;
+  faces: number;
+  has_frame: boolean;
+  last_frame_ts: number;
+  last_error: string;
 }
 
 export interface EnrollResult {
@@ -151,8 +167,10 @@ class ApiClient {
     return res.data;
   }
 
-  async enrollSnap(personId: string): Promise<EnrollResult> {
-    const res = await this.client.post(`/enroll/${personId}/snap`);
+  async enrollSnap(personId: string, cameraId?: string): Promise<EnrollResult> {
+    const res = await this.client.post(`/enroll/${personId}/snap`, null, {
+      params: cameraId ? { camera_id: cameraId } : undefined,
+    });
     return res.data;
   }
 
@@ -175,7 +193,7 @@ class ApiClient {
     return res.data;
   }
 
-  async getEvents(params?: { mode?: string; decision?: string }) {
+  async getEvents(params?: { mode?: string; decision?: string; camera_id?: string }) {
     const res = await this.client.get("/events", { params });
     return res.data;
   }
@@ -233,12 +251,28 @@ class ApiClient {
     return res.data;
   }
 
-  async getCameraStatus(): Promise<{ active: boolean }> {
-    const res = await this.client.get("/camera/status");
+  async getCameraStatus(cameraId?: string): Promise<{ active: boolean; camera_id?: string | null }> {
+    const res = await this.client.get("/camera/status", {
+      params: cameraId ? { camera_id: cameraId } : undefined,
+    });
     return res.data;
   }
 
-  async getCameraDevices(): Promise<{ current_index: number | string; devices: Array<{ index: number | string; label: string }> }> {
+  async getCameras(): Promise<{ cameras: CameraStatus[] }> {
+    const res = await this.client.get("/cameras");
+    return res.data;
+  }
+
+  async getCamera(cameraId: string): Promise<CameraStatus> {
+    const res = await this.client.get(`/cameras/${encodeURIComponent(cameraId)}/status`);
+    return res.data;
+  }
+
+  async getCameraDevices(): Promise<{
+    current_index: number | string;
+    devices: Array<{ index: number | string; label: string }>;
+    cameras?: CameraStatus[];
+  }> {
     const res = await this.client.get("/camera/devices");
     return res.data;
   }
@@ -284,21 +318,39 @@ class ApiClient {
     return res.data;
   }
 
-  async toggleCamera(active?: boolean): Promise<{ active: boolean; message: string }> {
+  async toggleCamera(
+    active?: boolean,
+    cameraId?: string
+  ): Promise<{ active: boolean; camera_id?: string; message: string }> {
+    if (cameraId) {
+      const res = await this.client.post(
+        `/cameras/${encodeURIComponent(cameraId)}/toggle`,
+        active !== undefined ? { active } : {}
+      );
+      return res.data;
+    }
     const res = await this.client.post("/camera/toggle", active !== undefined ? { active } : {});
     return res.data;
   }
 
-  getVideoUrl(raw?: boolean): string {
-    return `${getApiBase()}/video${raw ? "?raw=true" : ""}`;
+  async unlockDoor(): Promise<{ state: string; message: string }> {
+    const res = await this.client.post("/door/unlock");
+    return res.data;
+  }
+
+  getVideoUrl(raw?: boolean, cameraId?: string): string {
+    const params = new URLSearchParams();
+    if (raw) params.set("raw", "true");
+    if (cameraId) params.set("camera_id", cameraId);
+    const query = params.toString();
+    return `${getApiBase()}/video${query ? `?${query}` : ""}`;
   }
 
   getWsUrl(): string {
+    // Use the current window's host so WebSocket goes through the Vite dev
+    // server's /ws proxy (localhost:5173/5174 → backend:8000) and avoids CORS.
     const ws = window.location.protocol === "https:" ? "wss" : "ws";
-    const host = (window.location.port === "8000" || window.location.port === "")
-      ? window.location.host
-      : `${window.location.hostname || "localhost"}:8000`;
-    return `${ws}://${host}/ws/events`;
+    return `${ws}://${window.location.host}/ws/events`;
   }
 }
 

@@ -1,102 +1,75 @@
-import React, { useState, useEffect } from "react";
-import { api, PersonItem, EnrollResult } from "../api/client";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useState } from "react";
+import { api, CameraStatus, EnrollResult, PersonItem } from "../api/client";
 import {
-  Users,
-  UserPlus,
-  Camera,
-  Upload,
-  Trash2,
-  CheckCircle2,
   AlertCircle,
-  X,
-  Sparkles,
-  Loader2,
-  ShieldCheck,
-  RefreshCw,
-  Power,
+  Camera,
+  ChevronRight,
+  Download,
   Image as ImageIcon,
-  Eye,
-  Copy,
-  Check,
-  Layers,
-  ChevronDown,
-  ChevronUp
+  Plus,
+  Power,
+  Search,
+  Trash2,
+  Upload,
+  X,
 } from "lucide-react";
+
+const TARGET_CAPTURES = 5;
+
+type EnrollMessage = { text: string; type: "success" | "error" | "info" };
+
+function initials(name: string) {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "?";
+  return parts
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+}
+
+function formatDate(raw?: string) {
+  if (!raw) return "—";
+  const date = new Date(raw);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+}
 
 export default function People() {
   const [people, setPeople] = useState<PersonItem[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // New person modal state
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [newPerson, setNewPerson] = useState({ id: "", name: "", role: "Staff" });
   const [createSubmitting, setCreateSubmitting] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
-  // Face enrollment modal state
-  const [enrollPerson, setEnrollPerson] = useState<PersonItem | null>(null);
+  const [selectedPerson, setSelectedPerson] = useState<PersonItem | null>(null);
+  const [sheetMode, setSheetMode] = useState<"detail" | "enroll">("detail");
   const [enrollMethod, setEnrollMethod] = useState<"camera" | "upload">("camera");
   const [snapping, setSnapping] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [enrollMessage, setEnrollMessage] = useState<{ text: string; type: "success" | "error" | "info" } | null>(null);
-  const [capturedCount, setCapturedCount] = useState<number>(0);
-  const [modalCameraActive, setModalCameraActive] = useState<boolean>(false);
-  const [cameraDevices, setCameraDevices] = useState<Array<{ index: number | string; label: string }>>([]);
-  const [selectedCamera, setSelectedCamera] = useState<number | string>(0);
-  const [streamKey, setStreamKey] = useState<number>(Date.now());
-  const targetCount = 5;
+  const [enrollMessage, setEnrollMessage] = useState<EnrollMessage | null>(null);
+  const [capturedCount, setCapturedCount] = useState(0);
+  const [modalCameraActive, setModalCameraActive] = useState(false);
+  const [cameras, setCameras] = useState<CameraStatus[]>([]);
+  const [selectedCameraId, setSelectedCameraId] = useState<string>("");
+  const [streamKey, setStreamKey] = useState(Date.now());
 
-  // Biometric Audit modal state
-  const [showAuditModal, setShowAuditModal] = useState(false);
-  const [auditLoading, setAuditLoading] = useState(false);
-  const [auditData, setAuditData] = useState<any>(null);
-
-  const loadAuditData = async () => {
-    try {
-      setAuditLoading(true);
-      const res = await api.getEmbeddingAudit();
-      setAuditData(res);
-      setShowAuditModal(true);
-    } catch (err) {
-      console.error("Failed to load audit data:", err);
-    } finally {
-      setAuditLoading(false);
-    }
-  };
-
-  // Vector Inspector modal state
-  const [inspectPerson, setInspectPerson] = useState<PersonItem | null>(null);
-  const [inspectData, setInspectData] = useState<any | null>(null);
-  const [inspectLoading, setInspectLoading] = useState<boolean>(false);
-  const [expandedVectorId, setExpandedVectorId] = useState<number | null>(null);
-  const [copiedId, setCopiedId] = useState<number | null>(null);
-
-  const openInspector = async (p: PersonItem) => {
-    setInspectPerson(p);
-    setInspectLoading(true);
-    setInspectData(null);
-    setExpandedVectorId(null);
-    try {
-      const res = await api.getPersonEmbeddings(p.id);
-      setInspectData(res);
-    } catch (err) {
-      console.error("Failed to load embeddings:", err);
-    } finally {
-      setInspectLoading(false);
-    }
-  };
-
-  const handleCopyVector = (id: number, vector: number[]) => {
-    navigator.clipboard.writeText(JSON.stringify(vector));
-    setCopiedId(id);
-    setTimeout(() => setCopiedId(null), 2000);
-  };
+  const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | "enrolled" | "incomplete">(
+    "all"
+  );
+  const [roleFilter, setRoleFilter] = useState("all");
 
   const loadPeople = async () => {
     try {
       setLoading(true);
       const res = await api.listPeople();
-      setPeople(res.people);
+      setPeople(res.people || []);
     } catch {
       /* ignore */
     } finally {
@@ -108,153 +81,222 @@ export default function People() {
     loadPeople();
   }, []);
 
-  const handleCreatePerson = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    document.body.classList.toggle("sheet-open", Boolean(selectedPerson));
+    return () => document.body.classList.remove("sheet-open");
+  }, [selectedPerson]);
+
+  useEffect(() => {
+    document.body.classList.toggle("modal-open", showCreateModal);
+    return () => document.body.classList.remove("modal-open");
+  }, [showCreateModal]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (showCreateModal) setShowCreateModal(false);
+      else if (selectedPerson) setSelectedPerson(null);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [showCreateModal, selectedPerson]);
+
+  const isFullyEnrolled = (count: number) => count >= TARGET_CAPTURES;
+
+  const openDetail = (person: PersonItem) => {
+    setSelectedPerson(person);
+    setSheetMode("detail");
+    setCapturedCount(person.embedding_count || 0);
+    setEnrollMessage(null);
+  };
+
+  const openEnrollment = async (person: PersonItem) => {
+    setSelectedPerson(person);
+    setSheetMode("enroll");
+    setCapturedCount(person.embedding_count || 0);
+    setEnrollMessage({
+      text:
+        person.embedding_count && person.embedding_count >= TARGET_CAPTURES
+          ? `Person is fully enrolled (${person.embedding_count} captures). You can add more captures if needed.`
+          : `Capture ${TARGET_CAPTURES} headshots from different angles (straight, slight left, slight right).`,
+      type: "info",
+    });
+    try {
+      const camRes = await api.getCameras();
+      const available = camRes.cameras || [];
+      setCameras(available);
+      const preferred =
+        available.find((camera) => camera.entry) || available[0] || null;
+      if (preferred) {
+        setSelectedCameraId(preferred.id);
+        if (!preferred.active) {
+          const toggleRes = await api.toggleCamera(true, preferred.id);
+          setModalCameraActive(toggleRes.active);
+        } else {
+          setModalCameraActive(true);
+        }
+      }
+      setStreamKey(Date.now());
+    } catch {
+      /* camera unavailable; upload still works */
+    }
+  };
+
+  const closeSheet = () => {
+    setSelectedPerson(null);
+    setEnrollMessage(null);
+  };
+
+  const handleCreatePerson = async (event: FormEvent) => {
+    event.preventDefault();
     if (!newPerson.id.trim() || !newPerson.name.trim()) return;
+    const normalizedId = newPerson.id.trim().toLowerCase().replace(/\s+/g, "_");
+    const normalizedName = newPerson.name.trim();
+    const normalizedRole = newPerson.role.trim() || "Staff";
     setCreateSubmitting(true);
     setCreateError(null);
     try {
       await api.addPerson({
-        id: newPerson.id.trim().toLowerCase().replace(/\s+/g, "_"),
-        name: newPerson.name.trim(),
-        role: newPerson.role.trim(),
+        id: normalizedId,
+        name: normalizedName,
+        role: normalizedRole,
       });
-      const createdId = newPerson.id.trim().toLowerCase().replace(/\s+/g, "_");
-      const createdName = newPerson.name.trim();
-      const createdRole = newPerson.role.trim();
-
       setShowCreateModal(false);
       setNewPerson({ id: "", name: "", role: "Staff" });
       await loadPeople();
-
-      // Immediately offer to enroll face for this new person
       openEnrollment({
-        id: createdId,
-        name: createdName,
-        role: createdRole,
-        embedding_count: 0
+        id: normalizedId,
+        name: normalizedName,
+        role: normalizedRole,
+        embedding_count: 0,
       });
-    } catch (err: any) {
-      setCreateError(err.response?.data?.detail || "Failed to add person. ID may already exist.");
+    } catch (error: any) {
+      setCreateError(
+        error.response?.data?.detail || "Failed to add person. ID may already exist."
+      );
     } finally {
       setCreateSubmitting(false);
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to remove "${name}" and all their face embeddings?`)) {
+  const handleDelete = async (person: PersonItem) => {
+    if (
+      !window.confirm(
+        `Are you sure you want to remove "${person.name}" and all their face embeddings?`
+      )
+    ) {
       return;
     }
     try {
-      await api.removePerson(id);
+      await api.removePerson(person.id);
+      closeSheet();
       loadPeople();
     } catch {
-      alert("Failed to remove person.");
+      setCreateError("Failed to remove person.");
     }
   };
 
-  const openEnrollment = async (p: PersonItem) => {
-    setEnrollPerson(p);
-    setCapturedCount(p.embedding_count || 0);
-    setEnrollMessage({
-      text: p.embedding_count && p.embedding_count >= targetCount
-        ? `Person is fully enrolled (${p.embedding_count} captures). You can add more captures if needed.`
-        : "Capture 5 headshots from different angles (straight, slight left, slight right).",
-      type: "info"
-    });
-    try {
-      const status = await api.getCameraStatus();
-      if (!status.active) {
-        const toggleRes = await api.toggleCamera(true);
-        setModalCameraActive(toggleRes.active);
-      } else {
-        setModalCameraActive(true);
+  const handleSelectCamera = async (cameraId: string) => {
+    const camera = cameras.find((item) => item.id === cameraId);
+    if (!camera) return;
+    setSelectedCameraId(cameraId);
+    setStreamKey(Date.now());
+    if (!camera.active) {
+      try {
+        const res = await api.toggleCamera(true, cameraId);
+        setModalCameraActive(res.active);
+        setCameras((prev) =>
+          prev.map((item) =>
+            item.id === cameraId ? { ...item, active: res.active } : item
+          )
+        );
+      } catch (error) {
+        console.error("Failed to activate camera:", error);
       }
-
-      const camRes = await api.getCameraDevices();
-      if (camRes.devices && camRes.devices.length > 0) {
-        setCameraDevices(camRes.devices);
-      }
-      if (camRes.current_index !== undefined) {
-        setSelectedCamera(camRes.current_index);
-      }
-
-      setStreamKey(Date.now());
-    } catch {
-      // ignore
-    }
-  };
-
-  const handleSwitchCamera = async (newIdx: number | string) => {
-    try {
-      const res = await api.switchCamera(newIdx);
-      setSelectedCamera(res.index);
-      setModalCameraActive(res.active);
-      setStreamKey(Date.now());
-    } catch (e) {
-      console.error("Failed to switch camera:", e);
+    } else {
+      setModalCameraActive(true);
     }
   };
 
   const toggleModalCamera = async () => {
     try {
-      const res = await api.toggleCamera(!modalCameraActive);
+      const res = await api.toggleCamera(
+        !modalCameraActive,
+        selectedCameraId || undefined
+      );
       setModalCameraActive(res.active);
+      setCameras((prev) =>
+        prev.map((item) =>
+          item.id === selectedCameraId ? { ...item, active: res.active } : item
+        )
+      );
       setStreamKey(Date.now());
-    } catch (e) {
-      console.error("Failed to toggle camera:", e);
+    } catch (error) {
+      console.error("Failed to toggle camera:", error);
     }
   };
 
   const handleSnap = async () => {
-    if (!enrollPerson) return;
+    if (!selectedPerson) return;
     setSnapping(true);
     setEnrollMessage(null);
     try {
-      const res: EnrollResult = await api.enrollSnap(enrollPerson.id);
+      const res: EnrollResult = await api.enrollSnap(
+        selectedPerson.id,
+        selectedCameraId || undefined
+      );
       setCapturedCount(res.captured);
-      if (res.captured >= targetCount) {
+      if (res.captured >= TARGET_CAPTURES) {
         setEnrollMessage({
-          text: `Enrollment complete: ${res.captured} captures registered for ${enrollPerson.name}.`,
-          type: "success"
+          text: `Enrollment complete: ${res.captured} captures registered for ${selectedPerson.name}.`,
+          type: "success",
         });
       } else {
-        const remaining = targetCount - res.captured;
+        const remaining = TARGET_CAPTURES - res.captured;
         setEnrollMessage({
-          text: `Capture saved (${res.captured}/${targetCount}). Need ${remaining} more. Slightly shift head angle.`,
-          type: "success"
+          text: `Capture saved (${res.captured}/${TARGET_CAPTURES}). Need ${remaining} more. Slightly shift head angle.`,
+          type: "success",
         });
       }
       loadPeople();
-    } catch (err: any) {
-      const detail = err.response?.data?.detail;
+    } catch (error: any) {
+      const detail = error.response?.data?.detail;
       setEnrollMessage({
-        text: detail || "Could not detect face or quality failed. Look directly into camera.",
-        type: "error"
+        text:
+          detail ||
+          "Could not detect face or quality failed. Look directly into camera.",
+        type: "error",
       });
     } finally {
       setSnapping(false);
     }
   };
 
-  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!enrollPerson || !e.target.files || e.target.files.length === 0) return;
-    const files = Array.from(e.target.files);
+  const handleFileUpload = async (event: ChangeEvent<HTMLInputElement>) => {
+    if (!selectedPerson || !event.target.files || event.target.files.length === 0) {
+      return;
+    }
+    const files = Array.from(event.target.files);
     setUploading(true);
-    setEnrollMessage({ text: `Processing ${files.length} photo(s)...`, type: "info" });
+    setEnrollMessage({
+      text: `Processing ${files.length} photo(s)…`,
+      type: "info",
+    });
 
     let successCount = 0;
     let latestCaptured = capturedCount;
 
     for (const file of files) {
       try {
-        const res = await api.enrollUpload(enrollPerson.id, file);
+        const res = await api.enrollUpload(selectedPerson.id, file);
         latestCaptured = res.captured;
-        successCount++;
-      } catch (err: any) {
+        successCount += 1;
+      } catch (error: any) {
         setEnrollMessage({
-          text: `Error processing ${file.name}: ${err.response?.data?.detail || "No face detected"}`,
-          type: "error"
+          text: `Error processing ${file.name}: ${
+            error.response?.data?.detail || "No face detected"
+          }`,
+          type: "error",
         });
       }
     }
@@ -265,908 +307,682 @@ export default function People() {
 
     if (successCount > 0) {
       setEnrollMessage({
-        text: `Processed ${successCount} photo(s). Embeddings now: ${latestCaptured}/${targetCount}.`,
-        type: latestCaptured >= targetCount ? "success" : "info"
+        text: `Processed ${successCount} photo(s). Embeddings now: ${latestCaptured}/${TARGET_CAPTURES}.`,
+        type: latestCaptured >= TARGET_CAPTURES ? "success" : "info",
       });
     }
+    event.target.value = "";
   };
 
+  const enrolledCount = people.filter((person) =>
+    isFullyEnrolled(person.embedding_count || 0)
+  ).length;
+  const incompleteCount = people.length - enrolledCount;
+  const roles = useMemo(
+    () =>
+      Array.from(
+        new Set(people.map((person) => person.role || "Staff").filter(Boolean))
+      ).sort(),
+    [people]
+  );
+
+  const filtered = useMemo(() => {
+    const query = search.trim().toLowerCase();
+    return people.filter((person) => {
+      const count = person.embedding_count || 0;
+      const matchesSearch =
+        !query ||
+        person.name.toLowerCase().includes(query) ||
+        person.id.toLowerCase().includes(query);
+      const matchesStatus =
+        statusFilter === "all" ||
+        (statusFilter === "enrolled" && isFullyEnrolled(count)) ||
+        (statusFilter === "incomplete" && !isFullyEnrolled(count));
+      const matchesRole = roleFilter === "all" || (person.role || "Staff") === roleFilter;
+      return matchesSearch && matchesStatus && matchesRole;
+    });
+  }, [people, search, statusFilter, roleFilter]);
+
+  const exportCsv = () => {
+    const rows = [
+      ["id", "name", "role", "embedding_count", "consent_at", "active"],
+      ...people.map((person) => [
+        person.id,
+        person.name,
+        person.role || "Staff",
+        String(person.embedding_count || 0),
+        person.consent_at || "",
+        person.active === false ? "false" : "true",
+      ]),
+    ];
+    const csv = rows
+      .map((row) =>
+        row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")
+      )
+      .join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = "frs-people.csv";
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const currentCount = selectedPerson?.embedding_count || 0;
+  const sheetCount = Math.max(capturedCount, currentCount);
+
   return (
-    <div className="space-y-5">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-2 border-b border-[#1d2230]">
+    <div className="page">
+      <div className="page-head">
         <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-lg font-semibold tracking-tight text-[#f3f4f8]">
-              People & Biometric Directory
-            </h1>
-            <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-[#181b24] border border-[#2a3144] text-[#9aa3b8]">
-              {people.length} registered
-            </span>
+          <div className="page-kicker">
+            <span className="page-index">03</span>
+            <span className="kicker-rule" />
+            <span>Records</span>
           </div>
-          <p className="text-xs text-[#9aa3b8] mt-0.5">
-            Manage identity profiles and calibrate ArcFace 512-d biometric embeddings via live camera or upload.
-          </p>
+          <h1>People</h1>
+          <p>Enrolled identities and their biometric capture status.</p>
         </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            onClick={loadAuditData}
-            disabled={auditLoading}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#181b24] hover:bg-[#202533] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
-          >
-            {auditLoading ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin text-[#9aa3b8]" />
-            ) : (
-              <Sparkles className="w-3.5 h-3.5 text-[#00e599]" />
-            )}
-            <span>Audit Embeddings</span>
+        <div className="page-actions">
+          <button className="btn btn-secondary btn-sm" onClick={exportCsv}>
+            <Download className="icon" />
+            Export
           </button>
-
-          <button
-            onClick={() => setShowCreateModal(true)}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer shrink-0"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>Register Member</span>
+          <button className="btn btn-primary" onClick={() => setShowCreateModal(true)}>
+            <Plus className="icon" />
+            Add person
           </button>
         </div>
       </div>
 
-      {/* People Table */}
-      <div className="bg-[#12141c] border border-[#1d2230] rounded-xl overflow-hidden shadow-xs">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[11px] font-medium uppercase tracking-wider text-[#9aa3b8]">
-                <th className="py-2.5 px-4">Member</th>
-                <th className="py-2.5 px-4">Identifier (ID)</th>
-                <th className="py-2.5 px-4">Role</th>
-                <th className="py-2.5 px-4">Biometric Status</th>
-                <th className="py-2.5 px-4 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1d2230]">
-              {loading ? (
+      <div className="toolbar">
+        <div className="search">
+          <Search className="icon" />
+          <input
+            type="search"
+            placeholder="Search name or ID…"
+            aria-label="Search people"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        </div>
+        <div className="filter-chips">
+          <button
+            className={`chip-filter${statusFilter === "all" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("all")}
+          >
+            All <span>{people.length}</span>
+          </button>
+          <button
+            className={`chip-filter${statusFilter === "enrolled" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("enrolled")}
+          >
+            Enrolled <span>{enrolledCount}</span>
+          </button>
+          <button
+            className={`chip-filter${statusFilter === "incomplete" ? " is-active" : ""}`}
+            onClick={() => setStatusFilter("incomplete")}
+          >
+            Incomplete <span>{incompleteCount}</span>
+          </button>
+        </div>
+        <div className="toolbar-right">
+          <select
+            className="select"
+            aria-label="Filter by role"
+            value={roleFilter}
+            onChange={(event) => setRoleFilter(event.target.value)}
+          >
+            <option value="all">All roles</option>
+            {roles.map((role) => (
+              <option key={role} value={role}>
+                {role}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="panel">
+        {loading ? (
+          <div className="loading-state">
+            <span className="spinner" />
+            Loading people records…
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="empty-state">
+            <div className="empty-icon">
+              <UsersIcon />
+            </div>
+            <h3>{people.length === 0 ? "No members registered yet" : "No matching people"}</h3>
+            <p>
+              {people.length === 0
+                ? "Add a person to create an identity and capture reference samples."
+                : "Adjust the search or filters to find a profile."}
+            </p>
+            {people.length === 0 && (
+              <button className="btn btn-primary btn-sm" onClick={() => setShowCreateModal(true)}>
+                <Plus className="icon" />
+                Add person
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table className="data">
+              <thead>
                 <tr>
-                  <td colSpan={5} className="py-12 text-center text-[#5c657a]">
-                    <Loader2 className="w-5 h-5 animate-spin mx-auto mb-2 text-[#5c657a]" />
-                    <p className="text-xs font-mono">Loading people records...</p>
-                  </td>
+                  <th>Person</th>
+                  <th className="col-role">Role</th>
+                  <th>Captures</th>
+                  <th className="col-added">Added</th>
+                  <th>Status</th>
+                  <th className="th-action">
+                    <span className="sr-only">Open</span>
+                  </th>
                 </tr>
-              ) : people.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-14 text-center">
-                    <Users className="w-8 h-8 text-[#5c657a] mx-auto mb-2.5 opacity-60" />
-                    <h3 className="text-xs font-semibold text-[#f3f4f8]">No members registered yet</h3>
-                    <p className="text-[11px] text-[#5c657a] mt-1 max-w-sm mx-auto">
-                      Click "Register Member" above to create an identity and capture ArcFace reference samples.
-                    </p>
-                  </td>
-                </tr>
-              ) : (
-                people.map((p) => {
-                  const count = p.embedding_count || 0;
-                  const isFullyEnrolled = count >= targetCount;
+              </thead>
+              <tbody>
+                {filtered.map((person) => {
+                  const count = person.embedding_count || 0;
+                  const full = isFullyEnrolled(count);
                   return (
-                    <tr key={p.id} className="hover:bg-[#181b24] transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-7 h-7 rounded-lg bg-[#181b24] text-[#f3f4f8] flex items-center justify-center font-bold text-xs border border-[#2a3144]">
-                            {p.name.charAt(0).toUpperCase()}
-                          </div>
+                    <tr key={person.id} onClick={() => openDetail(person)}>
+                      <td>
+                        <div className="person-cell">
+                          <span className="person-avatar">{initials(person.name)}</span>
                           <div>
-                            <div className="font-medium text-[#f3f4f8]">{p.name}</div>
-                            <div className="text-[10px] text-[#5c657a]">Enrolled identity</div>
+                            <div className="person-name">{person.name}</div>
+                            <div className="person-id">{person.id}</div>
                           </div>
                         </div>
                       </td>
-                      <td className="py-3 px-4 font-mono text-xs text-[#9aa3b8]">
-                        {p.id}
+                      <td className="col-role">{person.role || "Staff"}</td>
+                      <td>
+                        <div className="captures">
+                          <span className="dots">
+                            {Array.from({ length: TARGET_CAPTURES }).map((_, index) => (
+                              <i key={index} className={index < count ? "on" : ""} />
+                            ))}
+                          </span>
+                          <span>
+                            {Math.min(count, TARGET_CAPTURES)}/{TARGET_CAPTURES}
+                          </span>
+                        </div>
                       </td>
-                      <td className="py-3 px-4">
-                        <span className="inline-block px-2 py-0.5 rounded text-[11px] font-mono bg-[#181b24] text-[#9aa3b8] border border-[#2a3144]">
-                          {p.role || "Staff"}
+                      <td className="mono col-added">{formatDate(person.consent_at)}</td>
+                      <td>
+                        <span
+                          className={`chip ${
+                            full
+                              ? "chip-success"
+                              : count > 0
+                              ? "chip-warning"
+                              : "chip-neutral"
+                          }`}
+                        >
+                          {full ? "Enrolled" : count > 0 ? "Partial" : "Needs capture"}
                         </span>
                       </td>
-                      <td className="py-3 px-4">
-                        {isFullyEnrolled ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
-                            <CheckCircle2 className="w-3 h-3" />
-                            ENROLLED ({count}/{targetCount})
-                          </span>
-                        ) : count > 0 ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
-                            <AlertCircle className="w-3 h-3" />
-                            PARTIAL ({count}/{targetCount})
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-medium bg-[#181b24] text-[#5c657a] border border-[#2a3144]">
-                            NEEDS CAPTURE
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1.5">
-                          {count > 0 && (
-                            <button
-                              onClick={() => openInspector(p)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono font-medium bg-[#06b6d4]/10 hover:bg-[#06b6d4]/20 text-[#06b6d4] border border-[#06b6d4]/30 transition-colors cursor-pointer"
-                              title="Inspect 512-d Biometric Vectors"
-                            >
-                              <Eye className="w-3 h-3" />
-                              <span>Vectors</span>
-                            </button>
-                          )}
-                          <button
-                            onClick={() => openEnrollment(p)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-xs font-mono font-medium bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
-                          >
-                            <Camera className="w-3 h-3 text-[#9aa3b8]" />
-                            <span>{count >= targetCount ? "Manage" : "Enroll"}</span>
-                          </button>
-                          <button
-                            onClick={() => handleDelete(p.id, p.name)}
-                            className="p-1 rounded text-[#5c657a] hover:text-[#ff3b5c] hover:bg-[#ff3b5c]/10 transition-colors cursor-pointer"
-                            title="Delete person"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
+                      <td className="td-action">
+                        <ChevronRight className="icon" />
                       </td>
                     </tr>
                   );
-                })
-              )}
-            </tbody>
-          </table>
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="table-foot">
+          <span>
+            {filtered.length} profiles · {enrolledCount} fully enrolled
+          </span>
+          <span className="mono">Select a row to open the record</span>
         </div>
       </div>
 
-      {/* MODAL 1: Create Person */}
       {showCreateModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-xs p-4">
-          <div className="bg-[#12141c] border border-[#2a3144] rounded-xl w-full max-w-md p-5 shadow-2xl relative">
-            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
-              <div className="flex items-center gap-2">
-                <UserPlus className="w-4 h-4 text-[#f3f4f8]" />
-                <h3 className="text-sm font-semibold text-[#f3f4f8]">Register New Member</h3>
-              </div>
+        <>
+          <div className="modal-scrim" onClick={() => setShowCreateModal(false)} />
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="create-title">
+            <div className="modal-head">
+              <h2 id="create-title">Register new member</h2>
               <button
+                className="modal-close"
+                aria-label="Close"
                 onClick={() => setShowCreateModal(false)}
-                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="icon" />
               </button>
             </div>
-
-            <form onSubmit={handleCreatePerson} className="mt-4 space-y-3.5">
-              <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
-                  Full Name
-                </label>
+            <form className="modal-body" onSubmit={handleCreatePerson}>
+              <div className="field">
+                <label htmlFor="person-name">Full name</label>
                 <input
-                  type="text"
-                  required
+                  id="person-name"
+                  className="input"
                   value={newPerson.name}
-                  onChange={(e) => {
-                    const name = e.target.value;
+                  onChange={(event) => {
+                    const name = event.target.value;
                     setNewPerson({
                       ...newPerson,
                       name,
-                      id: newPerson.id || name.toLowerCase().replace(/[^a-z0-9]/g, "_")
+                      id:
+                        newPerson.id ||
+                        name.toLowerCase().replace(/[^a-z0-9]/g, "_"),
                     });
                   }}
                   placeholder="e.g. Sarthak Sharma"
-                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
+                  autoFocus
                 />
               </div>
-
-              <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
-                  Unique ID / Identifier
-                </label>
+              <div className="field">
+                <label htmlFor="person-id">Unique ID</label>
                 <input
-                  type="text"
-                  required
+                  id="person-id"
+                  className="input"
                   value={newPerson.id}
-                  onChange={(e) => setNewPerson({ ...newPerson, id: e.target.value })}
+                  onChange={(event) =>
+                    setNewPerson({ ...newPerson, id: event.target.value })
+                  }
                   placeholder="e.g. sarthak_01"
-                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs font-mono text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
                 />
+                <p className="field-hint">
+                  Lowercase letters, digits and underscores. Used by the recognition
+                  pipeline and audit log.
+                </p>
               </div>
-
-              <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
-                  Role / Department
-                </label>
+              <div className="field">
+                <label htmlFor="person-role">Role / department</label>
                 <input
-                  type="text"
+                  id="person-role"
+                  className="input"
                   value={newPerson.role}
-                  onChange={(e) => setNewPerson({ ...newPerson, role: e.target.value })}
+                  onChange={(event) =>
+                    setNewPerson({ ...newPerson, role: event.target.value })
+                  }
                   placeholder="e.g. Engineering Lead, Student, Visitor"
-                  className="w-full px-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144]"
                 />
               </div>
-
               {createError && (
-                <div className="p-2.5 rounded-lg bg-[#ff3b5c]/10 border border-[#ff3b5c]/30 text-xs font-mono text-[#ff3b5c]">
+                <div className="notice notice-error">
+                  <AlertCircle className="icon" />
                   {createError}
                 </div>
               )}
-
-              <div className="pt-2 flex justify-end gap-2">
+              <div className="modal-actions">
                 <button
                   type="button"
+                  className="btn btn-ghost btn-sm"
                   onClick={() => setShowCreateModal(false)}
-                  className="px-3.5 py-1.5 border border-[#2a3144] rounded-lg text-xs font-mono font-medium text-[#9aa3b8] hover:bg-[#181b24] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
+                  className="btn btn-primary btn-sm"
                   disabled={createSubmitting}
-                  className="px-3.5 py-1.5 bg-[#f3f4f8] hover:bg-white text-[#090a0f] rounded-lg text-xs font-medium shadow-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
                 >
-                  {createSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                  <span>Save & Continue</span>
+                  {createSubmitting && <span className="spinner spinner-sm" />}
+                  Save &amp; continue
                 </button>
               </div>
             </form>
           </div>
-        </div>
+        </>
       )}
 
-      {/* MODAL 2: Interactive Face Enrollment */}
-      {enrollPerson && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-xs p-4">
-          <div className="bg-[#12141c] border border-[#2a3144] rounded-xl w-full max-w-xl p-5 shadow-2xl relative flex flex-col max-h-[92vh] overflow-y-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Camera className="w-4 h-4 text-[#00e599]" />
-                  <h3 className="text-sm font-semibold text-[#f3f4f8]">
-                    Biometric Enrollment: {enrollPerson.name}
-                  </h3>
+      <div
+        className="sheet-scrim"
+        onClick={closeSheet}
+        aria-hidden={!selectedPerson}
+      />
+      <aside
+        className="sheet"
+        aria-label="Person record"
+        aria-hidden={!selectedPerson}
+        role="dialog"
+        aria-modal="true"
+      >
+        <div className="sheet-head">
+          <h2>{sheetMode === "enroll" ? "Biometric enrollment" : "Person record"}</h2>
+          <button className="sheet-close" aria-label="Close person record" onClick={closeSheet}>
+            <X className="icon" />
+          </button>
+        </div>
+        {selectedPerson && (
+          <div className="sheet-body">
+            {sheetMode === "detail" ? (
+              <>
+                <div className="sheet-person">
+                  <div className="sheet-avatar">{initials(selectedPerson.name)}</div>
+                  <div>
+                    <h3>{selectedPerson.name}</h3>
+                    <p>
+                      {selectedPerson.id} · {selectedPerson.role || "Staff"}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-[11px] text-[#5c657a] font-mono mt-0.5">ID: {enrollPerson.id}</p>
-              </div>
-              <button
-                onClick={() => setEnrollPerson(null)}
-                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {/* Tabs: Camera vs Photo Upload */}
-            <div className="mt-4 flex bg-[#090a0f] p-1 rounded-lg border border-[#1d2230] text-xs font-mono">
-              <button
-                onClick={() => setEnrollMethod("camera")}
-                className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  enrollMethod === "camera"
-                    ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
-                    : "text-[#5c657a] hover:text-[#f3f4f8]"
-                }`}
-              >
-                <Camera className="w-3.5 h-3.5" />
-                <span>Live Camera Snap</span>
-              </button>
-              <button
-                onClick={() => setEnrollMethod("upload")}
-                className={`flex-1 py-1.5 rounded-md flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                  enrollMethod === "upload"
-                    ? "bg-[#181b24] text-[#f3f4f8] border border-[#2a3144] shadow-xs"
-                    : "text-[#5c657a] hover:text-[#f3f4f8]"
-                }`}
-              >
-                <Upload className="w-3.5 h-3.5" />
-                <span>File Upload</span>
-              </button>
-            </div>
-
-            {/* Progress Bar */}
-            <div className="mt-3.5 bg-[#090a0f] border border-[#1d2230] rounded-lg p-3">
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="text-[#9aa3b8] font-mono">Registered Samples</span>
-                <span className={`font-mono text-xs font-semibold tabular-nums ${capturedCount >= targetCount ? "text-[#00e599]" : "text-[#f3f4f8]"}`}>
-                  {capturedCount} / {targetCount} {capturedCount >= targetCount ? "✓ Enrolled" : ""}
-                </span>
-              </div>
-              <div className="w-full bg-[#181b24] rounded-full h-1.5 overflow-hidden">
-                <div
-                  className={`h-full transition-all duration-300 ${
-                    capturedCount >= targetCount ? "bg-[#00e599]" : "bg-[#f3f4f8]"
-                  }`}
-                  style={{ width: `${Math.min(100, (capturedCount / targetCount) * 100)}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Method A: Live Camera Snap */}
-            {enrollMethod === "camera" && (
-              <div className="mt-3.5 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                  <div className="flex items-center gap-2">
+                <div className="sheet-section">
+                  <div className="sheet-section-head">
+                    <h4>Face captures</h4>
                     <span
-                      className={`w-2 h-2 rounded-full ${
-                        modalCameraActive ? "bg-[#00e599] animate-pulse" : "bg-[#5c657a]"
+                      className={`chip ${
+                        isFullyEnrolled(sheetCount) ? "chip-success" : "chip-warning"
                       }`}
-                    />
-                    <span className="text-[11px] font-mono text-[#9aa3b8]">
-                      {modalCameraActive ? "Clean Camera Preview" : "Camera Standby (Powered off)"}
+                    >
+                      {sheetCount} / {TARGET_CAPTURES}
                     </span>
                   </div>
-                  
-                  <div className="flex items-center gap-2">
-                    {/* Enrollment Camera Device Selector */}
-                    {cameraDevices.length > 0 && (
-                      <select
-                        value={selectedCamera}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          const num = Number(val);
-                          handleSwitchCamera(isNaN(num) ? val : num);
-                        }}
-                        className="px-2 py-1 bg-[#181b24] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] rounded text-[11px] font-mono focus:outline-none focus:border-[#00e599] cursor-pointer"
-                        title="Switch camera sensor"
+                  <div className="capture-grid">
+                    {Array.from({ length: TARGET_CAPTURES }).map((_, index) => (
+                      <div
+                        key={index}
+                        className={`capture${index < sheetCount ? "" : " is-empty"}`}
                       >
-                        {cameraDevices.map((dev) => (
-                          <option key={dev.index} value={dev.index}>
-                            {dev.label}
-                          </option>
-                        ))}
-                      </select>
-                    )}
+                        <span className="capture-index">
+                          {String(index + 1).padStart(2, "0")}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="sheet-progress">
+                    <div className="track">
+                      <i
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (sheetCount / TARGET_CAPTURES) * 100
+                          )}%`,
+                        }}
+                      />
+                    </div>
+                    <span>
+                      {sheetCount} of {TARGET_CAPTURES} captures
+                    </span>
+                  </div>
+                </div>
 
+                <div className="sheet-section">
+                  <div className="sheet-section-head">
+                    <h4>Record</h4>
+                  </div>
+                  <div className="sheet-rows">
+                    <div className="sheet-row">
+                      <span>Person ID</span>
+                      <b>{selectedPerson.id}</b>
+                    </div>
+                    <div className="sheet-row">
+                      <span>Role</span>
+                      <b>{selectedPerson.role || "Staff"}</b>
+                    </div>
+                    <div className="sheet-row">
+                      <span>Added</span>
+                      <b>{formatDate(selectedPerson.consent_at)}</b>
+                    </div>
+                    <div className="sheet-row">
+                      <span>Embeddings</span>
+                      <b>{sheetCount} × float32[512]</b>
+                    </div>
+                    <div className="sheet-row">
+                      <span>Status</span>
+                      <b>{selectedPerson.active === false ? "Inactive" : "Active"}</b>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="sheet-section">
+                  <div className="sheet-section-head">
+                    <h4>Actions</h4>
+                  </div>
+                  <div className="sheet-actions">
                     <button
-                      type="button"
-                      onClick={toggleModalCamera}
-                      className="px-2.5 py-1 rounded text-[11px] font-mono text-[#f3f4f8] bg-[#181b24] border border-[#2a3144] hover:bg-[#202532] transition-colors cursor-pointer flex items-center gap-1.5"
+                      className="btn btn-primary"
+                      onClick={() => openEnrollment(selectedPerson)}
                     >
-                      <Power className="w-3 h-3 text-[#9aa3b8]" />
-                      <span>{modalCameraActive ? "Standby" : "Turn On Camera"}</span>
+                      <Camera className="icon" />
+                      {isFullyEnrolled(sheetCount) ? "Capture more" : "Enroll face"}
+                    </button>
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setSheetMode("enroll");
+                        setEnrollMethod("upload");
+                        setEnrollMessage(null);
+                      }}
+                    >
+                      <Upload className="icon" />
+                      Upload photo
+                    </button>
+                  </div>
+                  <div className="sheet-danger">
+                    <button
+                      className="btn btn-danger"
+                      onClick={() => handleDelete(selectedPerson)}
+                    >
+                      <Trash2 className="icon" />
+                      Remove person
                     </button>
                   </div>
                 </div>
-
-                <div className="relative rounded-xl overflow-hidden bg-black aspect-[4/3] flex items-center justify-center border border-[#1d2230]">
-                  <img
-                    key={streamKey}
-                    src={`${api.getVideoUrl(true)}&t=${streamKey}`}
-                    alt="Live Enrollment Stream"
-                    className="w-full h-full object-contain"
-                  />
-                  {/* Subtle hairline guide */}
-                  <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
-                    <div className="w-44 h-56 border border-dashed border-white/40 rounded-[50%]"></div>
-                  </div>
-                  <div className="absolute bottom-2.5 inset-x-0 text-center pointer-events-none">
-                    <span className="bg-[#090a0f]/80 backdrop-blur-xs text-[#9aa3b8] text-[11px] font-mono px-2.5 py-0.5 rounded-full border border-[#1d2230]">
-                      Align face within oval guide
-                    </span>
-                  </div>
-                </div>
-
-                <button
-                  onClick={handleSnap}
-                  disabled={snapping}
-                  className="w-full py-2 bg-[#f3f4f8] hover:bg-white disabled:bg-[#181b24] disabled:text-[#5c657a] text-[#090a0f] rounded-lg text-xs font-medium transition-colors flex items-center justify-center gap-1.5 cursor-pointer disabled:cursor-not-allowed shadow-xs"
-                >
-                  {snapping ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      <span>Extracting ArcFace Vector...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Camera className="w-3.5 h-3.5" />
-                      <span>Capture Sample ({capturedCount}/{targetCount})</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            )}
-
-            {/* Method B: Upload Headshots */}
-            {enrollMethod === "upload" && (
-              <div className="mt-3.5 space-y-3">
-                <div className="border border-dashed border-[#2a3144] hover:border-[#434b5c] rounded-xl p-6 text-center bg-[#090a0f]/40 transition-colors">
-                  <ImageIcon className="w-8 h-8 text-[#5c657a] mx-auto mb-2 opacity-70" />
-                  <h4 className="text-xs font-semibold text-[#f3f4f8]">Select Headshot Images</h4>
-                  <p className="text-[11px] text-[#5c657a] mt-1 max-w-xs mx-auto">
-                    Select 1 to 5 clear face photos (JPEG, PNG). High resolution with frontal or slight angles works best.
-                  </p>
-
-                  <label className="mt-3.5 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] text-xs font-mono rounded-lg cursor-pointer transition-colors">
-                    <Upload className="w-3.5 h-3.5 text-[#9aa3b8]" />
-                    <span>Choose Images from Computer</span>
-                    <input
-                      type="file"
-                      multiple
-                      accept="image/jpeg,image/png,image/webp"
-                      onChange={handleFileUpload}
-                      className="hidden"
-                      disabled={uploading}
-                    />
-                  </label>
-                </div>
-              </div>
-            )}
-
-            {/* Feedback Message */}
-            {enrollMessage && (
-              <div
-                className={`mt-3.5 p-2.5 rounded-lg text-xs font-mono flex items-start gap-2 ${
-                  enrollMessage.type === "success"
-                    ? "bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30"
-                    : enrollMessage.type === "error"
-                    ? "bg-[#ff3b5c]/10 text-[#ff3b5c] border border-[#ff3b5c]/30"
-                    : "bg-[#090a0f] text-[#9aa3b8] border border-[#1d2230]"
-                }`}
-              >
-                {enrollMessage.type === "success" ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#00e599] shrink-0 mt-0.5" />
-                ) : enrollMessage.type === "error" ? (
-                  <AlertCircle className="w-3.5 h-3.5 text-[#ff3b5c] shrink-0 mt-0.5" />
-                ) : (
-                  <Sparkles className="w-3.5 h-3.5 text-[#5c657a] shrink-0 mt-0.5" />
-                )}
-                <div className="flex-1 text-[11px]">{enrollMessage.text}</div>
-              </div>
-            )}
-
-            {/* Footer */}
-            <div className="mt-4 pt-3 border-t border-[#1d2230] flex items-center justify-between">
-              {capturedCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    if (window.confirm(`Reset face embeddings for ${enrollPerson.name}? You can capture new face samples immediately.`)) {
-                      try {
-                        await api.clearPersonEmbeddings(enrollPerson.id);
-                        setCapturedCount(0);
-                        setEnrollMessage({ text: "Face embeddings cleared. You can now re-enroll fresh samples.", type: "info" });
-                        loadPeople();
-                      } catch {
-                        setEnrollMessage({ text: "Failed to reset face embeddings.", type: "error" });
-                      }
-                    }
-                  }}
-                  className="text-xs text-[#ff3b5c] hover:text-rose-300 font-mono font-medium flex items-center gap-1 cursor-pointer"
-                >
-                  <Trash2 className="w-3 h-3" />
-                  <span>Reset Face Data</span>
-                </button>
-              ) : <div />}
-              <button
-                onClick={() => setEnrollPerson(null)}
-                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
-              >
-                Done
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Biometric Embeddings Audit Modal */}
-      {showAuditModal && auditData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm">
-          <div className="bg-[#12141c] border border-[#1d2230] rounded-xl max-w-2xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#00e599]" />
-                <h3 className="text-sm font-semibold text-[#f3f4f8]">
-                  Biometric Embeddings & Gallery Audit
-                </h3>
-              </div>
-              <button
-                onClick={() => setShowAuditModal(false)}
-                className="text-[#9aa3b8] hover:text-[#f3f4f8] transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Threshold & Reference Summary */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
-              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Enrolled Identities</div>
-                <div className="text-base font-mono font-bold text-[#f3f4f8] mt-0.5">
-                  {auditData.total_with_embeddings} / {auditData.total_identities}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Attendance τ</div>
-                <div className="text-base font-mono font-bold text-[#00e599] mt-0.5">
-                  {Number(auditData.tau_attendance).toFixed(2)}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Entry Gate τ</div>
-                <div className="text-base font-mono font-bold text-[#3b82f6] mt-0.5">
-                  {Number(auditData.tau_entry).toFixed(2)}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Top-2 Margin Δ</div>
-                <div className="text-base font-mono font-bold text-[#ffb020] mt-0.5">
-                  {Number(auditData.margin_delta).toFixed(2)}
-                </div>
-              </div>
-            </div>
-
-            {/* Identities Table */}
-            <div className="space-y-2">
-              <div className="text-xs font-semibold text-[#f3f4f8]">Enrolled Identity Profiles</div>
-              <div className="border border-[#1d2230] rounded-lg overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[10px] font-mono text-[#5c657a] uppercase">
-                      <th className="py-2 px-3">Identity</th>
-                      <th className="py-2 px-3">Vectors</th>
-                      <th className="py-2 px-3">Consistency</th>
-                      <th className="py-2 px-3">Quality</th>
-                      <th className="py-2 px-3 text-right">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1d2230]">
-                    {auditData.people.map((p: any) => (
-                      <tr key={p.id} className="hover:bg-[#181b24] transition-colors">
-                        <td className="py-2.5 px-3">
-                          <span className="font-medium text-[#f3f4f8]">{p.name}</span>
-                          <span className="ml-1.5 text-[10px] font-mono text-[#5c657a]">({p.id})</span>
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[#9aa3b8]">
-                          {p.vector_count}/5
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[#f3f4f8]">
-                          {(Number(p.intra_consistency) * 100).toFixed(1)}%
-                        </td>
-                        <td className="py-2.5 px-3 font-mono text-[#9aa3b8]">
-                          {p.quality_avg}
-                        </td>
-                        <td className="py-2.5 px-3 text-right">
-                          {p.assessment === "EXCELLENT" ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
-                              EXCELLENT
-                            </span>
-                          ) : p.assessment === "GOOD" ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#3b82f6]/10 text-[#3b82f6] border border-[#3b82f6]/30">
-                              GOOD
-                            </span>
-                          ) : p.assessment === "LOW_CONSISTENCY" ? (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
-                              LOW CONSISTENCY
-                            </span>
-                          ) : (
-                            <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#181b24] text-[#5c657a] border border-[#2a3144]">
-                              NO VECTORS
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Cross-Identity Separation Table */}
-            {auditData.cross_similarities && auditData.cross_similarities.length > 0 ? (
-              <div className="space-y-2">
-                <div className="text-xs font-semibold text-[#f3f4f8]">Pairwise Biometric Separation</div>
-                <div className="border border-[#1d2230] rounded-lg overflow-hidden">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="border-b border-[#1d2230] bg-[#0c0e14] text-[10px] font-mono text-[#5c657a] uppercase">
-                        <th className="py-2 px-3">Identity Pair</th>
-                        <th className="py-2 px-3">Cosine Similarity</th>
-                        <th className="py-2 px-3 text-right">Separation</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1d2230]">
-                      {auditData.cross_similarities.map((pair: any, idx: number) => (
-                        <tr key={idx} className="hover:bg-[#181b24] transition-colors">
-                          <td className="py-2 px-3 font-medium text-[#f3f4f8]">
-                            {pair.person1_name} vs {pair.person2_name}
-                          </td>
-                          <td className="py-2 px-3 font-mono font-semibold text-[#9aa3b8]">
-                            {Number(pair.similarity).toFixed(4)}
-                          </td>
-                          <td className="py-2 px-3 text-right">
-                            {pair.status === "SAFE" ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/30">
-                                SAFE (&lt; 0.45)
-                              </span>
-                            ) : pair.status === "WARNING" ? (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ffb020]/10 text-[#ffb020] border border-[#ffb020]/30">
-                                GRAY ZONE (0.45 - 0.55)
-                              </span>
-                            ) : (
-                              <span className="px-2 py-0.5 rounded text-[10px] font-mono font-semibold bg-[#ff3b5c]/10 text-[#ff3b5c] border border-[#ff3b5c]/30">
-                                HIGH SIMILARITY (&ge; 0.55)
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+              </>
             ) : (
-              <div className="p-3 bg-[#181b24] border border-[#2a3144] rounded-lg text-xs space-y-1">
-                <div className="flex items-center gap-1.5 font-medium text-[#ffb020]">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>Single Enrolled Identity Advisory</span>
-                </div>
-                <p className="text-[11px] text-[#9aa3b8]">
-                  Currently, only 1 identity has reference embeddings stored. When only 1 person is enrolled in the gallery, the safety margin check between top-1 and top-2 is not active. Keep Attendance Threshold at <span className="font-mono text-[#00e599] font-semibold">&ge; 0.55</span> in Settings to prevent unregistered visitors from being matched.
-                </p>
-              </div>
-            )}
+              <>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setSheetMode("detail")}
+                  style={{ marginBottom: 10, paddingLeft: 0 }}
+                >
+                  ← Back to record
+                </button>
 
-            <div className="pt-2 flex justify-end">
-              <button
-                onClick={() => setShowAuditModal(false)}
-                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
-              >
-                Close Audit
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL 4: 512-d Biometric Vector Inspector */}
-      {inspectPerson && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-xs">
-          <div className="bg-[#12141c] border border-[#1d2230] rounded-xl max-w-3xl w-full p-5 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
-            {/* Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-[#1d2230]">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-lg bg-[#06b6d4]/10 border border-[#06b6d4]/20 flex items-center justify-center text-[#06b6d4]">
-                  <Layers className="w-4 h-4" />
-                </div>
-                <div>
-                  <h3 className="text-sm font-semibold text-[#f3f4f8] flex items-center gap-2">
-                    <span>Biometric Embeddings Inspector: {inspectPerson.name}</span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#181b24] border border-[#2a3144] text-[#9aa3b8]">
-                      {inspectPerson.id}
-                    </span>
-                  </h3>
-                  <p className="text-[11px] text-[#5c657a]">
-                    InsightFace ArcFace 512-dimensional L2-normalized hyperspherical feature vectors.
-                  </p>
-                </div>
-              </div>
-              <button
-                onClick={() => setInspectPerson(null)}
-                className="text-[#5c657a] hover:text-[#f3f4f8] p-1 rounded-md transition-colors cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {/* Architecture Metadata Badges */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Vector Dimensions</div>
-                <div className="text-sm font-mono font-bold text-[#06b6d4] mt-0.5">512 Floats</div>
-              </div>
-              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">L2 Unit Norm</div>
-                <div className="text-sm font-mono font-bold text-[#00e599] mt-0.5">||v|| ≈ 1.000</div>
-              </div>
-              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Samples Stored</div>
-                <div className="text-sm font-mono font-bold text-[#f3f4f8] mt-0.5">
-                  {inspectData?.count || 0} Registered
-                </div>
-              </div>
-              <div className="p-2 rounded-lg bg-[#0c0e14] border border-[#1d2230]">
-                <div className="text-[10px] font-mono text-[#5c657a] uppercase">Match Metric</div>
-                <div className="text-sm font-mono font-bold text-[#8b5cf6] mt-0.5">Cosine Dot Product</div>
-              </div>
-            </div>
-
-            {inspectLoading ? (
-              <div className="py-12 text-center text-[#5c657a]">
-                <Loader2 className="w-6 h-6 animate-spin mx-auto mb-2 text-[#06b6d4]" />
-                <p className="text-xs font-mono">Loading 512-d feature vectors from SQLite database...</p>
-              </div>
-            ) : !inspectData || inspectData.samples.length === 0 ? (
-              <div className="py-8 text-center text-[#5c657a]">
-                <p className="text-xs">No biometric embeddings enrolled yet for this identity.</p>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {/* Sample Vector Cards */}
-                <div className="space-y-3">
-                  <div className="text-xs font-semibold text-[#f3f4f8] flex items-center justify-between">
-                    <span>Enrolled Vector Samples ({inspectData.samples.length})</span>
-                    <span className="text-[10px] font-mono text-[#5c657a]">Sorted by latest captured</span>
-                  </div>
-
-                  {inspectData.samples.map((s: any, idx: number) => {
-                    const isExpanded = expandedVectorId === s.id;
-                    const isCopied = copiedId === s.id;
-
-                    return (
-                      <div
-                        key={s.id}
-                        className="bg-[#0c0e14] border border-[#1d2230] hover:border-[#2a3144] rounded-xl p-3.5 space-y-2.5 transition-colors"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span className="w-5 h-5 rounded-md bg-[#181b24] text-[#06b6d4] border border-[#2a3144] flex items-center justify-center font-mono text-xs font-bold">
-                              #{idx + 1}
-                            </span>
-                            <span className="text-xs font-mono text-[#f3f4f8]">Vector Sample ID: {s.id}</span>
-                            <span className="text-[10px] font-mono text-[#5c657a]">
-                              {s.created_at ? s.created_at.split(".")[0].replace("T", " ") : "Recently captured"}
-                            </span>
-                          </div>
-
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-[#00e599]/10 text-[#00e599] border border-[#00e599]/20">
-                              Norm: {s.norm}
-                            </span>
-                            <button
-                              onClick={() => handleCopyVector(s.id, s.vector_512d)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-[#181b24] hover:bg-[#202532] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
-                              title="Copy complete 512-d array as JSON"
-                            >
-                              {isCopied ? <Check className="w-3 h-3 text-[#00e599]" /> : <Copy className="w-3 h-3" />}
-                              <span>{isCopied ? "Copied" : "Copy JSON"}</span>
-                            </button>
-                            <button
-                              onClick={() => setExpandedVectorId(isExpanded ? null : s.id)}
-                              className="inline-flex items-center gap-1 px-2 py-1 rounded text-[11px] font-mono bg-[#181b24] hover:bg-[#202532] text-[#9aa3b8] hover:text-[#f3f4f8] border border-[#2a3144] transition-colors cursor-pointer"
-                            >
-                              {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                              <span>{isExpanded ? "Collapse" : "Full 512-d"}</span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Vector Dimensional Stats */}
-                        <div className="flex flex-wrap gap-3 text-[10px] font-mono text-[#5c657a]">
-                          <span>Min: <strong className="text-[#9aa3b8]">{s.stats.min}</strong></span>
-                          <span>Max: <strong className="text-[#9aa3b8]">{s.stats.max}</strong></span>
-                          <span>Mean: <strong className="text-[#9aa3b8]">{s.stats.mean}</strong></span>
-                          <span>Std: <strong className="text-[#9aa3b8]">{s.stats.std}</strong></span>
-                        </div>
-
-                        {/* Visual Sparkline Distribution */}
-                        <div className="space-y-1">
-                          <div className="text-[9px] font-mono text-[#5c657a] flex justify-between">
-                            <span>Dimension 0</span>
-                            <span>Weight Density (512 dimensions)</span>
-                            <span>Dimension 511</span>
-                          </div>
-                          <div className="h-6 w-full bg-[#07080c] rounded border border-[#1d2230] p-0.5 flex items-center gap-[1px] overflow-hidden">
-                            {s.vector_512d.slice(0, 128).map((val: number, vIdx: number) => {
-                              const heightPct = Math.min(100, Math.max(10, Math.abs(val) * 600));
-                              const isPositive = val >= 0;
-                              return (
-                                <div
-                                  key={vIdx}
-                                  title={`Dim ${vIdx * 4}: ${val}`}
-                                  style={{ height: `${heightPct}%` }}
-                                  className={`flex-1 rounded-[0.5px] ${
-                                    isPositive ? "bg-[#06b6d4]/80" : "bg-[#8b5cf6]/80"
-                                  }`}
-                                />
-                              );
-                            })}
-                          </div>
-                        </div>
-
-                        {/* Numerical Preview */}
-                        <div className="bg-[#07080c] rounded-lg p-2 border border-[#181b24] font-mono text-[10px] text-[#9aa3b8] leading-relaxed">
-                          <span className="text-[#5c657a] block mb-1">Preview (Dimensions 0–15):</span>
-                          <span className="text-[#06b6d4]">
-                            [{s.preview_16d.join(", ")}, …]
-                          </span>
-                        </div>
-
-                        {/* Full 512-d Expanded View */}
-                        {isExpanded && (
-                          <div className="bg-[#07080c] rounded-lg p-2.5 border border-[#2a3144] font-mono text-[9px] text-[#9aa3b8] max-h-48 overflow-y-auto space-y-1">
-                            <span className="text-[#5c657a] block mb-1">Full 512-dimensional float32 vector:</span>
-                            <div className="grid grid-cols-4 sm:grid-cols-8 gap-1">
-                              {s.vector_512d.map((val: number, dIdx: number) => (
-                                <div
-                                  key={dIdx}
-                                  className={`px-1 py-0.5 rounded text-center ${
-                                    val >= 0 ? "bg-[#06b6d4]/10 text-[#06b6d4]" : "bg-[#8b5cf6]/10 text-[#a78bfa]"
-                                  }`}
-                                >
-                                  <span className="text-[#5c657a] text-[8px] mr-1">{dIdx}:</span>
-                                  {val}
-                                </div>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Intra-Sample Consistency Matrix */}
-                {inspectData.similarity_matrix && inspectData.similarity_matrix.length > 1 && (
-                  <div className="bg-[#0c0e14] border border-[#1d2230] rounded-xl p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <h4 className="text-xs font-semibold text-[#f3f4f8]">
-                        Intra-Sample Cosine Repeatability Matrix
-                      </h4>
-                      <span className="text-[10px] font-mono text-[#00e599]">
-                        Repeatability across angles
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-[#5c657a]">
-                      Pairwise cosine similarities (v_i · v_j) between face angles enrolled for {inspectPerson.name}. Values &gt; 0.85 indicate excellent facial biometric stability.
+                <div className="sheet-person">
+                  <div className="sheet-avatar">{initials(selectedPerson.name)}</div>
+                  <div>
+                    <h3>{selectedPerson.name}</h3>
+                    <p>
+                      {selectedPerson.id} · {selectedPerson.role || "Staff"}
                     </p>
+                  </div>
+                </div>
 
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-center border-collapse text-xs font-mono">
-                        <thead>
-                          <tr className="border-b border-[#1d2230] text-[#5c657a] text-[10px]">
-                            <th className="py-1 px-2 text-left">Sample</th>
-                            {inspectData.similarity_matrix.map((_: any, i: number) => (
-                              <th key={i} className="py-1 px-2">#{i + 1}</th>
-                            ))}
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-[#181b24]">
-                          {inspectData.similarity_matrix.map((row: number[], i: number) => (
-                            <tr key={i} className="hover:bg-[#181b24]/50">
-                              <td className="py-1 px-2 text-left font-bold text-[#f3f4f8]">#{i + 1}</td>
-                              {row.map((sim: number, j: number) => {
-                                const isSelf = i === j;
-                                const isHigh = sim >= 0.85;
-                                return (
-                                  <td
-                                    key={j}
-                                    className={`py-1 px-2 tabular-nums ${
-                                      isSelf 
-                                        ? "text-[#5c657a]" 
-                                        : isHigh 
-                                        ? "text-[#00e599] font-bold" 
-                                        : "text-[#eab308]"
-                                    }`}
-                                  >
-                                    {isSelf ? "1.000" : sim.toFixed(4)}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
+                <div className="sheet-section">
+                  <div className="sheet-section-head">
+                    <h4>Registered samples</h4>
+                    <span
+                      className={`chip ${
+                        isFullyEnrolled(capturedCount) ? "chip-success" : "chip-warning"
+                      }`}
+                    >
+                      {capturedCount} / {TARGET_CAPTURES}
+                    </span>
+                  </div>
+                  <div className="sheet-progress" style={{ marginTop: 0 }}>
+                    <div className="track">
+                      <i
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (capturedCount / TARGET_CAPTURES) * 100
+                          )}%`,
+                        }}
+                      />
                     </div>
+                    <span>
+                      {capturedCount} of {TARGET_CAPTURES}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="segmented" style={{ width: "100%", marginBottom: 12 }}>
+                  <button
+                    className={enrollMethod === "camera" ? "is-active" : ""}
+                    onClick={() => setEnrollMethod("camera")}
+                    style={{ flex: 1 }}
+                  >
+                    <Camera className="icon" /> Live camera
+                  </button>
+                  <button
+                    className={enrollMethod === "upload" ? "is-active" : ""}
+                    onClick={() => setEnrollMethod("upload")}
+                    style={{ flex: 1 }}
+                  >
+                    <Upload className="icon" /> File upload
+                  </button>
+                </div>
+
+                {enrollMessage && (
+                  <div
+                    className={`sheet-enroll-status ${
+                      enrollMessage.type === "success"
+                        ? "is-success"
+                        : enrollMessage.type === "error"
+                        ? "is-error"
+                        : "is-live"
+                    }`}
+                  >
+                    <strong>
+                      {enrollMessage.type === "success"
+                        ? "Sample accepted"
+                        : enrollMessage.type === "error"
+                        ? "Capture failed"
+                        : "Enrollment"}
+                    </strong>
+                    {enrollMessage.text}
                   </div>
                 )}
-              </div>
-            )}
 
-            {/* Footer */}
-            <div className="pt-2 flex justify-end">
-              <button
-                onClick={() => setInspectPerson(null)}
-                className="px-4 py-1.5 bg-[#181b24] hover:bg-[#202532] text-[#f3f4f8] border border-[#2a3144] rounded-lg text-xs font-mono font-medium transition-colors cursor-pointer"
-              >
-                Close Inspector
-              </button>
-            </div>
+                {enrollMethod === "camera" ? (
+                  <>
+                    <div className="stage-toolbar" style={{ marginBottom: 8 }}>
+                      <div className="stage-id">
+                        <i
+                          className={`dot ${
+                            modalCameraActive ? "dot-live" : "dot-idle"
+                          }`}
+                        />
+                        <strong>
+                          {modalCameraActive ? "CAM LIVE" : "STANDBY"}
+                        </strong>
+                      </div>
+                      <div className="stage-actions">
+                        {cameras.length > 0 && (
+                          <select
+                            className="select"
+                            aria-label="Enrollment camera"
+                            value={selectedCameraId}
+                            onChange={(event) => handleSelectCamera(event.target.value)}
+                          >
+                            {cameras.map((camera) => (
+                              <option key={camera.id} value={camera.id}>
+                                {camera.label}
+                                {camera.entry ? " · entry" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          onClick={toggleModalCamera}
+                        >
+                          <Power className="icon" />
+                          {modalCameraActive ? "Standby" : "Turn on"}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="capture-preview">
+                      {modalCameraActive ? (
+                        <img
+                          key={streamKey}
+                          src={`${api.getVideoUrl(true, selectedCameraId || undefined)}&t=${streamKey}`}
+                          alt="Live enrollment stream"
+                        />
+                      ) : (
+                        <div className="video-off" style={{ display: "flex" }}>
+                          <div className="video-off-icon">
+                            <Camera className="icon" />
+                          </div>
+                          <h3>Camera in standby</h3>
+                          <p>Turn on the camera to capture a live sample.</p>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={toggleModalCamera}
+                          >
+                            <Power className="icon" />
+                            Turn on camera
+                          </button>
+                        </div>
+                      )}
+                      {modalCameraActive && <span className="hud-tag">Raw stream</span>}
+                    </div>
+
+                    <button
+                      className="btn btn-primary"
+                      style={{ width: "100%" }}
+                      onClick={handleSnap}
+                      disabled={snapping || !modalCameraActive}
+                    >
+                      {snapping ? (
+                        <>
+                          <span className="spinner spinner-sm" />
+                          Extracting vector…
+                        </>
+                      ) : (
+                        <>
+                          <Camera className="icon" />
+                          Capture sample ({capturedCount}/{TARGET_CAPTURES})
+                        </>
+                      )}
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <label className="upload-zone">
+                      <ImageIcon className="icon" />
+                      <strong>Select headshot images</strong>
+                      <span>
+                        JPEG, PNG or WebP. 1–5 clear face photos work best.
+                      </span>
+                      <input
+                        type="file"
+                        multiple
+                        accept="image/jpeg,image/png,image/webp"
+                        onChange={handleFileUpload}
+                        disabled={uploading}
+                      />
+                    </label>
+                    {uploading && (
+                      <div className="loading-state" style={{ padding: "12px 0" }}>
+                        <span className="spinner spinner-sm" />
+                        Processing photos…
+                      </div>
+                    )}
+                    <p className="field-hint">
+                      Uploads are processed by the local backend. Face images never
+                      leave this machine.
+                    </p>
+                  </>
+                )}
+              </>
+            )}
           </div>
-        </div>
-      )}
+        )}
+      </aside>
     </div>
+  );
+}
+
+function UsersIcon() {
+  return (
+    <svg className="icon" viewBox="0 0 24 24" aria-hidden="true">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
   );
 }

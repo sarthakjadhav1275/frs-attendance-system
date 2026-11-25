@@ -1,8 +1,68 @@
-import React, { useState, useEffect } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
 import { api } from "../api/client";
-import { Shield, Lock, ArrowRight, Loader2, KeyRound, Eye, EyeOff, CheckCircle2, AlertCircle } from "lucide-react";
+import { AlertCircle, Eye, EyeOff, LogIn, ShieldCheck } from "lucide-react";
+
+function LoginBrand() {
+  return (
+    <div className="login-brand">
+      <div className="brand" aria-label="FRS">
+        <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <path
+            d="M4 11V5h6M22 5h6v6M28 21v6h-6M10 27H4v-6"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            strokeLinecap="round"
+          />
+          <circle cx="16" cy="16" r="3.2" fill="var(--accent-light)" stroke="none" />
+        </svg>
+        <span className="brand-text">
+          <strong>FRS</strong>
+          <small>Attendance &amp; Entry</small>
+        </span>
+      </div>
+
+      <div className="login-copy">
+        <div className="login-kicker">FRS / Access &amp; Attendance</div>
+        <h1>
+          Presence,
+          <br />
+          <em>verified.</em>
+        </h1>
+        <p>
+          Local face recognition for attendance and controlled entry. No cloud, no
+          cards, no ambiguity.
+        </p>
+        <div className="login-lines">
+          <div className="login-line">
+            <i className="dot dot-ok" /> MODEL BUFFALO_L <b>LOCAL</b>
+          </div>
+          <div className="login-line">
+            <i className="dot dot-ok" /> DATA STORE <b>SQLITE / LOCAL</b>
+          </div>
+          <div className="login-line">
+            <i className="dot dot-ok" /> API BINDING <b>LOCALHOST</b>
+          </div>
+        </div>
+      </div>
+
+      <div className="login-foot">
+        <span>FRS v1.0</span>
+        <span>LOCALHOST ONLY</span>
+        <span>© 2026</span>
+      </div>
+      <div className="login-graphic" aria-hidden="true" />
+      <div className="login-corners" aria-hidden="true">
+        <i />
+        <i />
+        <i />
+        <i />
+      </div>
+    </div>
+  );
+}
 
 export default function Login() {
   const [password, setPassword] = useState("");
@@ -12,9 +72,15 @@ export default function Login() {
   const [loading, setLoading] = useState(false);
   const [setupRequired, setSetupRequired] = useState(false);
   const [checkingStatus, setCheckingStatus] = useState(true);
+  const [clock, setClock] = useState(() => new Date());
 
   const { login, setupPassword, authenticated } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    const timer = setInterval(() => setClock(new Date()), 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (authenticated) {
@@ -27,7 +93,6 @@ export default function Login() {
         const st = await api.getAuthStatus();
         setSetupRequired(st.setup_required);
       } catch {
-        // If error, default to normal login mode
         setSetupRequired(false);
       } finally {
         setCheckingStatus(false);
@@ -36,8 +101,8 @@ export default function Login() {
     checkStatus();
   }, [authenticated, navigate]);
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (event: FormEvent) => {
+    event.preventDefault();
     if (!password.trim()) return;
 
     setError(null);
@@ -46,12 +111,7 @@ export default function Login() {
     try {
       if (setupRequired) {
         if (password.length < 8) {
-          setError("Password must be at least 8 characters long.");
-          setLoading(false);
-          return;
-        }
-        if (password.trim().toLowerCase() === "admin") {
-          setError("Default password 'admin' is insecure and rejected by policy.");
+          setError("Password must be at least 8 characters.");
           setLoading(false);
           return;
         }
@@ -60,7 +120,6 @@ export default function Login() {
           setLoading(false);
           return;
         }
-
         await setupPassword(password);
         navigate("/live");
       } else {
@@ -72,142 +131,139 @@ export default function Login() {
       const status = err.response?.status;
 
       if (status === 429) {
-        setError(detail || "Account temporarily locked due to repeated failures. Please wait 60s.");
+        setError(detail || "Too many failed attempts. Please wait and try again.");
       } else if (status === 403) {
         setSetupRequired(true);
-        setError("Setup required: please create your master administrator password below.");
-      } else if (password.trim().toLowerCase() === "admin") {
-        setError("The default 'admin' is disabled for security. Use 'admin1234' (default) or your configured password.");
+        setError("Please set your administrator password.");
       } else {
-        setError(detail || "Invalid admin password. Default is 'admin1234'");
+        setError(detail || "Invalid administrator password.");
       }
     } finally {
       setLoading(false);
     }
   };
 
+  const clockText = clock.toLocaleTimeString("en-GB", { hour12: false });
+
   if (checkingStatus) {
     return (
-      <div className="min-h-screen bg-[#090a0f] flex justify-center items-center text-[#5c657a] font-mono text-xs">
-        <Loader2 className="w-5 h-5 animate-spin mr-2 text-[#00e599]" />
-        Initializing security credentials...
+      <div className="login">
+        <LoginBrand />
+        <div className="login-form-side">
+          <div className="login-form">
+            <div className="login-kicker">Administrator</div>
+            <h2>Checking session</h2>
+            <p>Verifying local authentication state…</p>
+            <div className="loading-state">
+              <span className="spinner" />
+              Initializing…
+            </div>
+          </div>
+        </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#090a0f] flex flex-col justify-center items-center p-4 font-sans select-none antialiased">
-      <div className="w-full max-w-sm">
-        {/* Brand Icon & Heading */}
-        <div className="text-center mb-6">
-          <div className="inline-flex items-center justify-center w-10 h-10 rounded-lg bg-[#12141c] border border-[#2a3144] text-[#00e599] mb-3 shadow-xs">
-            <Shield className="w-5 h-5 text-[#00e599] stroke-[2.2]" />
-          </div>
-          <h1 className="text-lg font-semibold tracking-tight text-[#f3f4f8]">
-            FRS Studio
-          </h1>
-          <p className="text-xs text-[#5c657a] mt-0.5 font-mono">
-            {setupRequired ? "First-Run Master Security Setup" : "Vision Attendance & Simulated Entry Relay"}
+    <div className="login">
+      <LoginBrand />
+
+      <div className="login-form-side">
+        <form className="login-form" onSubmit={handleSubmit}>
+          <div className="login-kicker">Administrator</div>
+          <h2>{setupRequired ? "Set password" : "Sign in"}</h2>
+          <p>
+            {setupRequired
+              ? "Create the administrator password for this localhost instance."
+              : "Administrator access to this localhost instance."}
           </p>
-        </div>
 
-        {/* Card */}
-        <div className="bg-[#12141c] border border-[#1d2230] rounded-xl p-6 shadow-2xl">
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8]">
-                  {setupRequired ? "Create Master Password" : "Admin Password"}
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="text-[11px] font-mono text-[#5c657a] hover:text-[#9aa3b8] flex items-center gap-1 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                  <span>{showPassword ? "Hide" : "Show"}</span>
-                </button>
-              </div>
+          <div className="field">
+            <label htmlFor="password">
+              {setupRequired ? "New password" : "Password"}
+            </label>
+            <div className="password-wrap">
+              <input
+                id="password"
+                type={showPassword ? "text" : "password"}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                placeholder={
+                  setupRequired ? "At least 8 characters" : "Enter your password"
+                }
+                autoComplete={setupRequired ? "new-password" : "current-password"}
+                autoFocus
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                onClick={() => setShowPassword((visible) => !visible)}
+              >
+                {showPassword ? (
+                  <EyeOff className="icon" />
+                ) : (
+                  <Eye className="icon" />
+                )}
+              </button>
+            </div>
+          </div>
 
-              <div className="relative">
+          {setupRequired && (
+            <div className="field">
+              <label htmlFor="confirm-password">Confirm password</label>
+              <div className="password-wrap">
                 <input
+                  id="confirm-password"
                   type={showPassword ? "text" : "password"}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full pl-8 pr-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs font-mono text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144] transition-colors"
-                  placeholder={setupRequired ? "At least 8 characters..." : "Enter password..."}
-                  autoFocus
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                  placeholder="Repeat password"
+                  autoComplete="new-password"
                 />
-                <Lock className="w-3.5 h-3.5 text-[#5c657a] absolute left-2.5 top-2.5" />
               </div>
             </div>
+          )}
 
-            {setupRequired && (
-              <div>
-                <label className="block text-[11px] font-mono uppercase tracking-wider text-[#9aa3b8] mb-1.5">
-                  Confirm Password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showPassword ? "text" : "password"}
-                    value={confirmPassword}
-                    onChange={(e) => setConfirmPassword(e.target.value)}
-                    className="w-full pl-8 pr-3 py-2 bg-[#090a0f] border border-[#1d2230] rounded-lg text-xs font-mono text-[#f3f4f8] placeholder:text-[#5c657a] focus:outline-none focus:border-[#2a3144] transition-colors"
-                    placeholder="Repeat password..."
-                  />
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[#5c657a] absolute left-2.5 top-2.5" />
-                </div>
-              </div>
-            )}
+          {error && (
+            <div className="notice notice-error">
+              <AlertCircle className="icon" />
+              <span>{error}</span>
+            </div>
+          )}
 
-            {error && (
-              <div className="p-2.5 rounded-lg bg-[#ff3b5c]/10 border border-[#ff3b5c]/30 text-xs font-mono text-[#ff3b5c] flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{error}</span>
-              </div>
-            )}
+          <button
+            className="btn btn-primary"
+            type="submit"
+            disabled={loading || !password.trim()}
+          >
+            {loading ? <span className="spinner spinner-sm" /> : <LogIn className="icon" />}
+            {loading
+              ? setupRequired
+                ? "Saving…"
+                : "Signing in…"
+              : setupRequired
+              ? "Save & enter"
+              : "Sign in"}
+          </button>
 
-            <button
-              type="submit"
-              disabled={loading || !password.trim()}
-              className="w-full flex items-center justify-center gap-1.5 py-2 px-3 bg-[#f3f4f8] hover:bg-white disabled:bg-[#181b24] disabled:text-[#5c657a] text-[#090a0f] rounded-lg text-xs font-medium transition-colors shadow-xs cursor-pointer disabled:cursor-not-allowed"
-            >
-              {loading ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>{setupRequired ? "Configuring Credentials..." : "Verifying..."}</span>
-                </>
-              ) : (
-                <>
-                  <span>{setupRequired ? "Save Password & Enter" : "Sign In"}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
-          </form>
-
-          <div className="mt-5 pt-4 border-t border-[#1d2230] text-center">
-            {setupRequired ? (
-              <span className="text-[11px] text-[#5c657a] font-mono">
-                First-time setup: Salted scrypt key derivation ($n=16384, r=8, p=1$).
-              </span>
-            ) : (
-              <div className="space-y-1.5">
-                <div className="inline-flex items-center gap-1.5 text-xs text-[#5c657a] font-mono">
-                  <KeyRound className="w-3.5 h-3.5 text-[#9aa3b8]" />
-                  Default password: <code className="font-mono bg-[#090a0f] px-1.5 py-0.5 rounded text-[#00e599] border border-[#1d2230]">admin1234</code>
-                </div>
-                <div className="text-[10px] text-[#5c657a] font-mono">
-                  Reset anytime via terminal: <code className="text-[#9aa3b8]">python -m frs.cli set-password --password &lt;new&gt;</code>
-                </div>
-              </div>
-            )}
+          <div className="login-note">
+            <ShieldCheck className="icon" />
+            <span>
+              {setupRequired
+                ? "At least 8 characters, not “admin”. Stored as a salted scrypt hash."
+                : "Session stays on this machine. Face data and embeddings never leave localhost."}
+            </span>
           </div>
-        </div>
 
-        <p className="text-center text-[11px] font-mono text-[#5c657a] mt-6">
-          Localhost secure instance • Camera index 0
-        </p>
+          <div className="login-meta">
+            <span>FRS v1.0</span>
+            <span>LOCALHOST ONLY</span>
+            <span>
+              LOCAL TIME <b>{clockText}</b>
+            </span>
+          </div>
+        </form>
       </div>
     </div>
   );

@@ -1,0 +1,496 @@
+/* ============================================================
+   FRS · Signal — People and Attendance
+   ============================================================ */
+
+/* ---------- person sheet ---------- */
+
+.sheet-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(17, 20, 23, 0.32);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.sheet {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  width: min(400px, 100%);
+  border-left: 1px solid var(--rule);
+  background: var(--surface);
+  box-shadow: var(--shadow-overlay);
+  transform: translateX(100%);
+  transition: transform 0.24s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+body.sheet-open .sheet-scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+body.sheet-open .sheet {
+  transform: none;
+}
+.sheet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 56px;
+  padding: 0 16px;
+  border-bottom: 1px solid var(--rule);
+}
+.sheet-head h2 {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.sheet-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink-3);
+}
+.sheet-close:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+.sheet-body {
+  flex: 1;
+  overflow: auto;
+  padding: 20px;
+}
+.sheet-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--rule);
+}
+.sheet-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  background: var(--sunken);
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+}
+.sheet-person h3 {
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.sheet-person p {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--ink-3);
+}
+.sheet-section {
+  padding: 18px 0;
+  border-bottom: 1px solid var(--rule);
+}
+.sheet-section:last-child {
+  border-bottom: 0;
+}
+.sheet-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.sheet-section-head h4 {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.capture-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 5px;
+}
+.capture {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background:
+    radial-gradient(circle at 50% 34%, #8b7c70 0 18%, transparent 19%),
+    linear-gradient(180deg, #d8d4cc 0%, #b9b4aa 100%);
+}
+.capture::before {
+  content: "";
+  position: absolute;
+  left: 18%;
+  right: 18%;
+  bottom: -8%;
+  height: 46%;
+  border-radius: 50% 50% 0 0;
+  background: #5f5a54;
+}
+.capture::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(17, 20, 23, 0.08);
+}
+.capture.is-empty {
+  background: var(--sunken);
+}
+.capture.is-empty::before {
+  display: none;
+}
+.capture-index {
+  position: absolute;
+  bottom: 2px;
+  right: 3px;
+  z-index: 1;
+  font-family: var(--mono);
+  font-size: 7px;
+  color: var(--ink-3);
+}
+.sheet-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.sheet-progress .track {
+  flex: 1;
+  height: 3px;
+  background: var(--sunken);
+}
+.sheet-progress .track i {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent);
+}
+.sheet-progress span {
+  font-family: var(--mono);
+  font-size: 8px;
+  color: var(--ink-3);
+}
+.sheet-rows {
+  display: grid;
+  gap: 0;
+}
+.sheet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--rule);
+  font-size: 10px;
+}
+.sheet-row:first-child {
+  border-top: 0;
+}
+.sheet-row span {
+  color: var(--ink-3);
+}
+.sheet-row b {
+  font-family: var(--mono);
+  font-size: 9px;
+  font-weight: 400;
+  color: var(--ink);
+}
+.sheet-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+}
+.sheet-actions .btn {
+  width: 100%;
+}
+.sheet-danger {
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--rule);
+}
+.sheet-danger .btn {
+  width: 100%;
+}
+
+/* ---------- attendance metrics ---------- */
+
+.metric-band {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  margin-bottom: 20px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+}
+.metric {
+  padding: 16px 18px;
+  border-right: 1px solid var(--rule);
+}
+.metric:last-child {
+  border-right: 0;
+}
+.metric > span {
+  display: block;
+  font-size: 8px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.metric strong {
+  display: block;
+  margin-top: 5px;
+  font-size: 38px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: -0.05em;
+  color: var(--ink);
+}
+.metric strong em {
+  font-size: 20px;
+  font-style: normal;
+  color: var(--ink-3);
+}
+.metric small {
+  display: block;
+  margin-top: 5px;
+  font-size: 8px;
+  color: var(--ink-3);
+}
+
+/* ---------- charts ---------- */
+
+.charts {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr);
+  gap: 20px;
+  margin-bottom: 20px;
+}
+.chart {
+  padding: 15px 16px 12px;
+}
+.chart-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+.chart-head h3 {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.chart-head p {
+  margin-top: 2px;
+  font-size: 9px;
+  color: var(--ink-3);
+}
+.chart-range {
+  display: flex;
+  gap: 2px;
+}
+.chart-range button {
+  height: 24px;
+  padding: 0 7px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--ink-3);
+  font-size: 8px;
+  font-weight: 600;
+}
+.chart-range button.is-active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: #fff;
+}
+
+.chart-plot {
+  position: relative;
+  height: 220px;
+  padding-left: 26px;
+}
+.chart-plot .grid-lines {
+  position: absolute;
+  top: 0;
+  bottom: 24px;
+  left: 26px;
+  right: 0;
+  pointer-events: none;
+}
+.chart-plot .grid-lines i {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 1px;
+  background: var(--rule);
+}
+.chart-plot .grid-lines span {
+  position: absolute;
+  left: -26px;
+  transform: translateY(-50%);
+  font-family: var(--mono);
+  font-size: 7px;
+  color: var(--ink-3);
+}
+.bars {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 24px;
+  left: 26px;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  border-bottom: 1px solid var(--rule);
+}
+.bar {
+  position: relative;
+  flex: 1;
+  min-height: 2px;
+  background: var(--accent-line);
+  transition: background 0.15s;
+}
+.bar:hover {
+  background: var(--accent-light);
+}
+.bar.is-peak {
+  background: var(--accent);
+}
+.bar > span {
+  position: absolute;
+  bottom: -17px;
+  left: 50%;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 7px;
+  color: var(--ink-3);
+}
+.bar::after {
+  content: attr(data-value);
+  position: absolute;
+  bottom: calc(100% + 4px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2px 4px;
+  border-radius: var(--r);
+  background: var(--ink);
+  color: #fff;
+  font-family: var(--mono);
+  font-size: 7px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.bar:hover::after {
+  opacity: 1;
+}
+
+.trend-wrap {
+  position: relative;
+  padding-top: 2px;
+}
+.trend-wrap svg {
+  width: 100%;
+  height: auto;
+}
+.trend-labels {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 2px 0;
+  font-family: var(--mono);
+  font-size: 7px;
+  color: var(--ink-3);
+}
+.trend-stat {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+}
+.trend-stat strong {
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: -0.04em;
+  color: var(--ink);
+}
+.trend-stat span {
+  font-size: 8px;
+  color: var(--ink-3);
+}
+
+/* ---------- attendance table ---------- */
+
+.section-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.section-head .num {
+  padding-top: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--accent);
+}
+.section-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+}
+.section-head p {
+  margin-top: 3px;
+  font-size: 10px;
+  color: var(--ink-3);
+}
+
+.date-field {
+  position: relative;
+}
+.date-field .icon {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  width: 13px;
+  height: 13px;
+  transform: translateY(-50%);
+  color: var(--ink-3);
+  pointer-events: none;
+}
+.date-field input {
+  height: 36px;
+  padding: 0 11px 0 30px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 11px;
+}

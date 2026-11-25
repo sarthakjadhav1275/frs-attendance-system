@@ -7,24 +7,47 @@ export default {
   theme: {
     extend: {
       fontFamily: {
-        sans: ["'Plus Jakarta Sans'", "system-ui", "-apple-system", "sans-serif"],
-        mono: ["'IBM Plex Mono'", "monospace"],
+        sans: ["var(--font-sans)", "system-ui", "-apple-system", "sans-serif"],
+        mono: ["var(--font-mono)", "ui-monospace", "monospace"],
       },
       colors: {
-        console: {
-          canvas: "#090a0f",
-          panel: "#12141c",
-          panelHover: "#181b24",
-          border: "#1d2230",
-          borderHighlight: "#2a3144",
-          muted: "#5c657a",
-          subtext: "#9aa3b8",
-          text: "#f3f4f8",
+        canvas: "var(--color-canvas)",
+        surface: "var(--color-surface)",
+        surfaceSunken: "var(--color-surface-sunken)",
+        border: "var(--color-border)",
+        borderStrong: "var(--color-border-strong)",
+        ink: "var(--color-ink)",
+        inkSecondary: "var(--color-ink-secondary)",
+        inkMuted: "var(--color-ink-muted)",
+        accent: "var(--color-accent)",
+        accentSoft: "var(--color-accent-soft)",
+        success: "var(--color-success)",
+        warning: "var(--color-warning)",
+        danger: "var(--color-danger)",
+        info: "var(--color-info)",
+      },
+      borderRadius: {
+        sm: "var(--radius-sm)",
+        md: "var(--radius-md)",
+        lg: "var(--radius-lg)",
+        xl: "var(--radius-xl)",
+      },
+      boxShadow: {
+        xs: "var(--shadow-xs)",
+        sm: "var(--shadow-sm)",
+      },
+      animation: {
+        "fade-in": "fadeIn 150ms ease-out forwards",
+        "slide-up": "slideUp 200ms ease-out forwards",
+      },
+      keyframes: {
+        fadeIn: {
+          "0%": { opacity: "0" },
+          "100%": { opacity: "1" },
         },
-        signal: {
-          green: "#00e599",
-          red: "#ff3b5c",
-          amber: "#ffb020",
+        slideUp: {
+          "0%": { opacity: "0", transform: "translateY(8px)" },
+          "100%": { opacity: "1", transform: "translateY(0)" },
         },
       },
     },
