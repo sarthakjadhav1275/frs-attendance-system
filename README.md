@@ -10,7 +10,7 @@ A face recognition system built with machine learning that marks attendance and 
 
 - **Guided Enrollment**: Multi-sample guided capture with face size, blur, and head-pose validation.
 - **Biometric Minimization**: Converts face samples to 512-dimensional $L_2$-normalized ArcFace vectors; raw images are discarded immediately after extraction.
-- **Local-Only Execution**: Binds strictly to `127.0.0.1` and makes no external network requests (verified via `scripts/check_no_external.py`).
+- **Local-Only Execution**: The backend binds strictly to `127.0.0.1` and the web UI makes no external network requests (verified via `scripts/check_no_external.py`). The one outbound path, partner dispatch, is disabled until `webhook.endpoint_url` is configured and its signing key is supplied through `FRS_WEBHOOK_HMAC_SECRET`.
 - **Liveness Verification**: Passive texture reflectance scoring with active blink and head-turn challenge modes.
 - **Multi-Camera Monitoring**: Simultaneous camera feeds with independent power, status and MJPEG streams. Detector, embedder and gallery are shared; only the designated entry camera can release the turnstile.
 - **Attendance Mode**: Configurable threshold ($\tau=0.55$) with automated debouncing, once-per-day attendance across all cameras, and CSV report generation.
@@ -100,6 +100,25 @@ cameras:
 Camera feeds can be started independently from Monitor or System, or through
 `POST /api/cameras/{id}/toggle`. A missing device index is reported per camera
 and retried without stopping the other feeds.
+
+### 5. Authentication and Outbound Dispatch
+
+Set the admin password through `POST /api/auth/setup` on first run; only a
+scrypt hash is stored in SQLite. Every route requires a Bearer token except
+`/api/health`, `/api/auth/*`, `GET /api/camera/status` and `GET /api/video`
+(the browser renders those without headers). The live WebSocket takes the token
+as `?token=` because a browser cannot set headers on the handshake.
+
+Partner dispatch is off by default. To enable it, set `webhook.endpoint_url` in
+`config.yaml` to a host listed in `webhook.allowed_domains` and export the
+signing key before starting the backend:
+
+```powershell
+$env:FRS_WEBHOOK_HMAC_SECRET = "<long random secret>"
+```
+
+Callers cannot choose the destination URL, and `POST /api/share/dispatch`
+returns `503` while dispatch is unconfigured.
 
 ---
 

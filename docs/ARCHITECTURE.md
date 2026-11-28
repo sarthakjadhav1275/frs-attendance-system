@@ -55,6 +55,12 @@ All in `frs/core` unless noted. Embeddings are `float32[512]`, L2-normalised.
 | `challenge_timeout_s` | time allowed for blink or turn | tune manually |
 | `cooldown_s` | duplicate suppression | tune manually |
 | `door_open_s` | simulated unlock duration | tune manually |
+| `webhook.endpoint_url` | fixed outbound dispatch destination; empty disables dispatch | operator |
+| `webhook.allowed_domains` | exact hosts dispatch may reach | operator |
+
+Secrets are not stored in `config.yaml`. The admin password exists only as a
+scrypt hash in SQLite, and the dispatch signing key is read from
+`FRS_WEBHOOK_HMAC_SECRET`.
 
 ## 5. Data model (SQLite)
 ```
@@ -152,7 +158,15 @@ flowchart LR
 | `POST /api/cameras/{id}/toggle` | start or stop one camera |
 | `GET /api/video?camera_id=` | MJPEG annotated stream per camera |
 | `POST /api/door/unlock` | manual simulated unlock, authenticated and audited |
-| `WS /ws/events` | live messages |
+| `POST /api/share/dispatch` | queue an attendance summary to the configured partner endpoint, authenticated |
+| `POST /api/webhook` | authenticated inbound webhook sink; only field names are logged |
+| `GET /api/external/verification/{id}` | identity, latest attendance and photo, authenticated |
+| `WS /ws/events?token=` | live messages; the session token is required |
+
+Every route except `/api/health`, `/api/auth/*`, `GET /api/camera/status` and
+`GET /api/video` requires an admin Bearer token. The two camera reads stay open
+because the browser renders them through `<img>`/polling and cannot attach the
+header; they expose only camera liveness, never identity or attendance data.
 
 WebSocket messages (JSON):
 ```
@@ -163,9 +177,21 @@ WebSocket messages (JSON):
 ```
 
 ### Security
-- Bind to `127.0.0.1` by default. Admin token required on every route except `/api/health`, authentication setup/login, and the local MJPEG stream (a browser `<img>` cannot send the bearer header).
+- Bind to `127.0.0.1` by default. Admin token required on every route except
+  `/api/health`, authentication setup/login, `GET /api/camera/status` and the
+  local MJPEG stream (a browser `<img>` cannot send the bearer header).
+- The WebSocket handshake cannot carry an Authorization header either, so the
+  token travels as `?token=`. A missing or expired token is refused before the
+  socket is accepted (HTTP 403 / close code 1008).
+- Outbound dispatch never accepts a caller-supplied URL. The destination is
+  fixed in `config.yaml` (`webhook.endpoint_url`), must match an entry in
+  `webhook.allowed_domains` exactly, and the endpoint returns `503` while it is
+  unset. Payloads are signed with `FRS_WEBHOOK_HMAC_SECRET`; callers cannot
+  attach their own image.
 - CORS allows only the dev UI origin (for example `http://localhost:5173`).
-- Store the admin password hashed; keep tokens out of logs.
+  The MJPEG response no longer sends a wildcard `Access-Control-Allow-Origin`.
+- Store the admin password hashed in SQLite; never in `config.yaml`. Keep
+  tokens, passwords and webhook payload values out of logs.
 - Do not expose the API to a network until auth, HTTPS and rate limiting are in place.
 
 ### Web UI pages

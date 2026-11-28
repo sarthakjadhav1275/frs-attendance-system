@@ -349,8 +349,11 @@ class ApiClient {
   getWsUrl(): string {
     // Use the current window's host so WebSocket goes through the Vite dev
     // server's /ws proxy (localhost:5173/5174 → backend:8000) and avoids CORS.
+    // Browsers cannot set an Authorization header on a WebSocket handshake, so
+    // the bearer token is passed as a query parameter instead.
     const ws = window.location.protocol === "https:" ? "wss" : "ws";
-    return `${ws}://${window.location.host}/ws/events`;
+    const token = this.token ? `?token=${encodeURIComponent(this.token)}` : "";
+    return `${ws}://${window.location.host}/ws/events${token}`;
   }
 }
 

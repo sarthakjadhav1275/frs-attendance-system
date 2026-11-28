@@ -196,3 +196,68 @@ def test_t7f_logs_do_not_contain_secrets():
     # Confirm secrets are not printed to logs
     assert secret_pw not in log_content
     assert tok not in log_content
+
+
+def _admin_headers(client: TestClient, password: str = "AdminPassword2026!") -> dict:
+    """Set up the admin password and return a bearer Authorization header."""
+    client.post("/api/auth/setup", json={"password": password})
+    token = client.post("/api/auth/login", json={"password": password}).json()["token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_t7g_webhook_requires_auth():
+    """The inbound webhook sink must not accept anonymous writes."""
+    client = TestClient(app)
+    resp = client.post("/api/webhook", json={"person_id": "x"})
+    assert resp.status_code == 401
+
+
+def test_t7g_webhook_logs_field_names_not_values(caplog):
+    """Webhook values may contain personal data, so only field names are logged."""
+    client = TestClient(app)
+    headers = _admin_headers(client)
+    caplog.set_level(logging.INFO)
+
+    resp = client.post(
+        "/api/webhook",
+        headers=headers,
+        json={"person_id": "p1", "note": "ConfidentialValue123"},
+    )
+    assert resp.status_code == 200
+    assert "person_id" in caplog.text
+    assert "ConfidentialValue123" not in caplog.text
+
+
+def test_t7h_dispatch_host_allowlist_is_exact():
+    """Allowed hosts must match exactly; substring and suffix tricks are rejected."""
+    from frs.service.api import _host_is_allowed
+
+    allowed = ["localhost:3000", "127.0.0.1:3000", "example.com"]
+
+    assert _host_is_allowed("http://localhost:3000/webhook", allowed)
+    assert _host_is_allowed("https://example.com/hook", allowed)
+
+    # These all passed the old `clean_a in domain` check.
+    assert not _host_is_allowed("https://evil-example.com.attacker.net/x", allowed)
+    assert not _host_is_allowed("https://notexample.com/x", allowed)
+    assert not _host_is_allowed("http://localhost:3001/x", allowed)
+    # Scheme and userinfo tricks.
+    assert not _host_is_allowed("ftp://localhost:3000/x", allowed)
+    assert not _host_is_allowed("http://example.com@evil.net/x", allowed)
+
+
+def test_t7i_websocket_requires_token():
+    """Live events must not stream to an anonymous socket."""
+    client = TestClient(app)
+    with pytest.raises(Exception):
+        with client.websocket_connect("/ws/events"):
+            pass
+
+
+def test_t7i_websocket_accepts_valid_token():
+    """A valid session token opens the stream and sends the initial door state."""
+    client = TestClient(app)
+    token = token_manager.create_token()
+    with client.websocket_connect(f"/ws/events?token={token}") as ws:
+        msg = ws.receive_json()
+    assert msg["type"] == "door"

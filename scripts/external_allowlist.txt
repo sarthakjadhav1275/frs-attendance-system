@@ -7,3 +7,5 @@ http://www.w3.org/XML/1998/namespace # W3C XML namespace string in React DOM (ne
 http://www.w3.org/1998/Math/MathML # W3C MathML namespace string in React DOM (never fetched)
 http://www.w3.org/1999/xhtml # W3C XHTML namespace string in React DOM (never fetched)
 https://reactjs.org/docs/error-decoder.html # React production error decoder message URL string (never fetched)
+https://github.com/Omnibus-Type/Archivo # Archivo OFL licence text copied into dist/fonts (never fetched)
+http://scripts.sil.org/OFL # SIL OFL licence text copied into dist/fonts (never fetched)

@@ -79,21 +79,22 @@ operation:
 # --- Storage / security ----------------------------------------------------
 storage:
   db_path: data/frs.db
-  admin_password: admin    # Change this to a secure password
+  # No password here: the admin password is stored only as a scrypt hash in
+  # SQLite and set through /api/auth/setup on first run.
   cors_origin: http://localhost:5173
   bind_host: 127.0.0.1
   mode: attendance         # attendance | entry
 
 # --- Webhook Dispatch ------------------------------------------------------
+# Outbound dispatch is disabled until `endpoint_url` is set. Destination hosts
+# are matched exactly (host or host:port) against `allowed_domains`; there is no
+# wildcard or substring matching. The HMAC secret is read from the environment
+# variable FRS_WEBHOOK_HMAC_SECRET, never from this file.
 webhook:
+  endpoint_url: ""          # e.g. https://partner.internal/frs/attendance
   allowed_domains:
     - "localhost:3000"
     - "127.0.0.1:3000"
-    - "localhost:8000"
-    - "example.com"
-    - "internal.system.local"
-    - "ngrok.io"
-    - "ngrok-free.app"
-  hmac_secret: "your-secure-hmac-secret-key-change-in-production"
+  hmac_secret: ""           # leave empty; use FRS_WEBHOOK_HMAC_SECRET
   max_retries: 3
   timeout_seconds: 5

@@ -10,6 +10,7 @@ import base64
 import hashlib
 import hmac
 import json
+import os
 import sys
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -22,18 +23,20 @@ if hasattr(sys.stdout, "reconfigure"):
     except Exception:
         pass
 
-# Secret key matching config.yaml
-SECRET_KEY = "your-secure-hmac-secret-key-change-in-production"
+# Secret key: FRS_WEBHOOK_HMAC_SECRET is the source of truth. A non-empty
+# webhook.hmac_secret in config.yaml is accepted as a legacy fallback.
+SECRET_KEY = os.environ.get("FRS_WEBHOOK_HMAC_SECRET", "")
 config_path = Path(__file__).resolve().parent.parent / "config.yaml"
-if config_path.exists():
+if not SECRET_KEY and config_path.exists():
     try:
         import yaml
         with open(config_path, "r", encoding="utf-8") as f:
             cfg_data = yaml.safe_load(f)
-            if "webhook" in cfg_data and "hmac_secret" in cfg_data["webhook"]:
-                SECRET_KEY = cfg_data["webhook"]["hmac_secret"]
+            SECRET_KEY = (cfg_data.get("webhook") or {}).get("hmac_secret") or ""
     except Exception:
         pass
+if not SECRET_KEY:
+    print("[!] FRS_WEBHOOK_HMAC_SECRET is not set; HMAC verification will fail.")
 
 # Shared in-memory state for latest received dispatch
 LATEST_DISPATCH = {

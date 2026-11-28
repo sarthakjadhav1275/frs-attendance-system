@@ -19,7 +19,7 @@ def test_config():
     db.set_admin_password_hash(h)
     token_manager._tokens["admin_token"] = time.time() + 3600
     db.remove_person("test_user")
-    yield cfg
+    yield _live_cfg()
     db.remove_person("test_user")
     token_manager._tokens.pop("admin_token", None)
 
@@ -244,64 +244,121 @@ def test_audit_embeddings(test_config):
     assert isinstance(data["cross_similarities"], list)
 
 
-def test_dispatch_missing_person_id():
-    """Test dispatch returns 400 when person_id is missing."""
+def _live_cfg():
+    """Return the config object the API currently uses.
+
+    Settings routes reassign ``frs.service.api.cfg`` to a fresh ``Config``, so the
+    name imported at module load can be stale. Always read it through the module.
+    """
+    import frs.service.api as api_module
+
+    return api_module.cfg
+
+
+def _configured_dispatch(monkeypatch):
+    """Point dispatch at an allow-listed endpoint and supply a signing secret."""
+    monkeypatch.setattr(_live_cfg().webhook, "endpoint_url", "http://localhost:3000/webhook")
+    monkeypatch.setenv("FRS_WEBHOOK_HMAC_SECRET", "test-secret")
+
+
+def test_dispatch_requires_auth():
+    """Dispatch must reject anonymous callers."""
+    resp = client.post("/api/share/dispatch", json={"person_id": "test_user"})
+    assert resp.status_code == 401
+
+
+def test_dispatch_disabled_when_not_configured(test_config, monkeypatch):
+    """Empty webhook.endpoint_url disables outbound dispatch."""
+    monkeypatch.setattr(_live_cfg().webhook, "endpoint_url", "")
     resp = client.post(
         "/api/share/dispatch",
-        json={"target_url": "http://localhost:3000/webhook"}
+        json={"person_id": "test_user"},
+        headers=_auth(),
     )
+    assert resp.status_code == 503
+    assert "not configured" in resp.json()["detail"]
+
+
+def test_dispatch_missing_person_id(test_config, monkeypatch):
+    """Test dispatch returns 400 when person_id is missing."""
+    _configured_dispatch(monkeypatch)
+    resp = client.post("/api/share/dispatch", json={}, headers=_auth())
     assert resp.status_code == 400
     assert resp.json()["detail"] == "Missing 'person_id' in request body"
 
 
-def test_dispatch_missing_target_url():
-    """Test dispatch returns 400 when target_url is missing."""
-    resp = client.post(
-        "/api/share/dispatch",
-        json={"person_id": "test_user"}
-    )
-    assert resp.status_code == 400
-    assert resp.json()["detail"] == "Missing 'target_url' in request body"
-
-
-def test_dispatch_forbidden_domain():
-    """Test dispatch returns 403 when target_url is not in allowed domains."""
-    resp = client.post(
-        "/api/share/dispatch",
-        json={"person_id": "test_user", "target_url": "http://invalid-url.com"}
-    )
-    assert resp.status_code == 403
-    assert resp.json()["detail"] == "Target URL not allowed"
-
-
-def test_dispatch_person_not_found():
+def test_dispatch_person_not_found(test_config, monkeypatch):
     """Test dispatch returns 404 when person_id is not in database."""
+    _configured_dispatch(monkeypatch)
     resp = client.post(
         "/api/share/dispatch",
-        json={"person_id": "nonexistent_person_xyz_123", "target_url": "http://localhost:3000/webhook"}
+        json={"person_id": "nonexistent_person_xyz_123"},
+        headers=_auth(),
     )
     assert resp.status_code == 404
     assert resp.json()["detail"] == "Person not found"
 
 
-def test_dispatch_success_and_verification_endpoint():
-    """Test dispatch returns 200 for valid person and allowed target URL."""
+def test_dispatch_rejects_unlisted_endpoint(test_config, monkeypatch):
+    """A destination outside allowed_domains must fail closed."""
+    monkeypatch.setattr(_live_cfg().webhook, "endpoint_url", "https://evil-example.com.attacker.net/x")
+    monkeypatch.setenv("FRS_WEBHOOK_HMAC_SECRET", "test-secret")
+    resp = client.post(
+        "/api/share/dispatch",
+        json={"person_id": "test_user"},
+        headers=_auth(),
+    )
+    assert resp.status_code == 503
+    assert "not permitted" in resp.json()["detail"]
+
+
+def test_dispatch_queues_to_configured_endpoint(test_config, monkeypatch):
+    """A configured dispatch queues one signed payload without a real HTTP call."""
+    import frs.service.api as api_module
     from frs.service.db import Person
-    test_p = Person(id="dispatch_test_p", name="Dispatch Test User", role="qa")
-    db.add_person(test_p)
+
+    _configured_dispatch(monkeypatch)
+    captured = {}
+
+    def fake_post(url, payload, max_retries, timeout_s):
+        captured.update({"url": url, "payload": payload})
+        return True
+
+    monkeypatch.setattr(api_module, "_post_with_retry", fake_post)
+
+    db.add_person(Person(id="dispatch_test_p", name="Dispatch Test User", role="qa"))
     try:
         resp = client.post(
             "/api/share/dispatch",
-            json={"person_id": "dispatch_test_p", "target_url": "http://localhost:3000/webhook"}
+            json={"person_id": "dispatch_test_p"},
+            headers=_auth(),
         )
         assert resp.status_code == 200
-        assert resp.json() == {
-            "status": "success",
-            "message": "Data dispatched to http://localhost:3000/webhook"
-        }
+        assert resp.json()["status"] == "queued"
+        assert captured["url"] == "http://localhost:3000/webhook"
 
-        # Also test GET /api/external/verification/{person_id}
-        verify_resp = client.get("/api/external/verification/dispatch_test_p")
+        payload = captured["payload"]
+        assert payload["id"] == "dispatch_test_p"
+        assert payload["name"] == "Dispatch Test User"
+        assert "timing_details" in payload
+        assert payload["photo"].startswith("data:image/jpeg;base64,")
+        assert len(payload["signature"]) == 64
+    finally:
+        db.remove_person("dispatch_test_p")
+
+
+def test_verification_endpoint_requires_auth():
+    """The verification payload contains personal data and must be authenticated."""
+    anonymous = client.get("/api/external/verification/test_user")
+    assert anonymous.status_code == 401
+
+
+def test_verification_endpoint_returns_payload(test_config):
+    """Authenticated callers still receive the documented shape."""
+    from frs.service.db import Person
+    db.add_person(Person(id="dispatch_test_p", name="Dispatch Test User", role="qa"))
+    try:
+        verify_resp = client.get("/api/external/verification/dispatch_test_p", headers=_auth())
         assert verify_resp.status_code == 200
         vdata = verify_resp.json()
         assert vdata["id"] == "dispatch_test_p"

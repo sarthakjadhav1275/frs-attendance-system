@@ -111,23 +111,28 @@ class OperationConfig:
 @dataclass
 class StorageConfig:
     db_path: str
-    admin_password: str
     cors_origin: str
     bind_host: str
     mode: str
+    # Deprecated and never read at runtime: the admin password exists only as a
+    # scrypt hash in SQLite, set through /api/auth/setup. The field is optional
+    # so existing config files keep loading; do not put a password here.
+    admin_password: str = ""
 
 
 @dataclass
 class WebhookConfig:
+    # Exact hosts (optionally ``host:port``) that outbound dispatch may reach.
+    # Matched strictly against the parsed URL host; no substring matching.
     allowed_domains: list[str] = field(default_factory=lambda: [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-        "https://example.com",
-        "https://internal.system.local",
-        "ngrok.io",
-        "ngrok-free.app",
+        "localhost:3000",
+        "127.0.0.1:3000",
     ])
-    hmac_secret: str = "your-secure-hmac-secret-key-change-in-production"
+    # Destination for /api/share/dispatch. Empty disables outbound dispatch.
+    endpoint_url: str = ""
+    # Empty by default. Set FRS_WEBHOOK_HMAC_SECRET in the environment instead
+    # of committing a shared secret to config.yaml.
+    hmac_secret: str = ""
     max_retries: int = 3
     timeout_seconds: int = 5
 

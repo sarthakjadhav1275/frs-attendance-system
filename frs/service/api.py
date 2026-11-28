@@ -8,11 +8,13 @@ import json
 import logging
 import hmac
 import hashlib
+import os
 import time
 import random
 import threading
 import requests
-from datetime import datetime
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from typing import Any, Dict, List, Optional
 
 import cv2
@@ -924,14 +926,22 @@ def video_feed(
             "Cache-Control": "no-cache, no-store, must-revalidate, pre-check=0, post-check=0, max-age=0",
             "Pragma": "no-cache",
             "Expires": "0",
-            "Access-Control-Allow-Origin": "*",
         }
     )
 
 
 @app.websocket("/ws/events")
 async def websocket_events(websocket: WebSocket):
-    """WebSocket endpoint for streaming live events and prompts."""
+    """Live event stream. Requires ``?token=<admin session token>``.
+
+    Browsers cannot attach an Authorization header to a WebSocket handshake, so
+    the bearer token is passed as a query parameter and validated before the
+    socket is accepted.
+    """
+    token = websocket.query_params.get("token")
+    if not token or not token_manager.verify_token(token):
+        await websocket.close(code=1008)  # policy violation
+        return
     await websocket.accept()
     q = runner.subscribe_events()
     try:
@@ -952,19 +962,18 @@ async def websocket_events(websocket: WebSocket):
     finally:
         runner.unsubscribe_events(q)
 
-def _get_or_generate_verification_photo(person, timing_details: dict, custom_photo: Optional[str] = None) -> str:
-    """Acquire verification photo:
-    1. Returns custom base64 image if provided in request body.
-    2. Otherwise captures current active webcam frame from runner (get_latest_frame / get_latest_raw_frame).
-    3. If camera is not active or running headlessly, generates a 640x480 biometric verification card.
-    """
-    # 1. Custom photo provided in request body
-    if custom_photo and isinstance(custom_photo, str) and len(custom_photo) > 50:
-        if not custom_photo.startswith("data:image"):
-            return f"data:image/jpeg;base64,{custom_photo}"
-        return custom_photo
+def _get_or_generate_verification_photo(person, timing_details: dict) -> str:
+    """Return a verification image for ``person``.
 
-    # 2. Live camera frame from runner
+    1. Capture the current frame from the runner (``get_latest_frame`` /
+       ``get_latest_raw_frame``).
+    2. If the camera is inactive or running headlessly, generate a 640x480
+       biometric verification card instead.
+
+    Callers cannot supply an image: the frame always comes from the local
+    camera or the generated card.
+    """
+    # 1. Live camera frame from runner
     frame = None
     if runner:
         if hasattr(runner, "get_latest_frame"):
@@ -978,7 +987,7 @@ def _get_or_generate_verification_photo(person, timing_details: dict, custom_pho
         _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
         return f"data:image/jpeg;base64,{base64.b64encode(buf).decode('utf-8')}"
 
-    # 3. Fallback: generate high-quality biometric verification badge (640x480)
+    # 2. Fallback: generate high-quality biometric verification badge (640x480)
     badge = np.zeros((480, 640, 3), dtype=np.uint8)
     badge[:] = (24, 28, 34)  # Dark slate background
 
@@ -1010,186 +1019,181 @@ def _get_or_generate_verification_photo(person, timing_details: dict, custom_pho
     _, buf = cv2.imencode(".jpg", badge, [cv2.IMWRITE_JPEG_QUALITY, 85])
     return f"data:image/jpeg;base64,{base64.b64encode(buf).decode('utf-8')}"
 
-@app.post("/api/share/dispatch")
+def _host_is_allowed(url: str, allowed: list[str]) -> bool:
+    """Return ``True`` when ``url`` targets an exactly allowed host.
+
+    Entries are ``host`` or ``host:port``. Matching is exact: no substring,
+    wildcard or ``.``-suffix matching, so ``evil-example.com.attacker.net`` is
+    not accepted for ``example.com``. Userinfo is ignored because
+    :func:`urlsplit` exposes the real host through ``hostname``.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return False
+    if parts.scheme not in ("http", "https"):
+        return False
+    host = (parts.hostname or "").lower()
+    if not host:
+        return False
+    try:
+        port = parts.port
+    except ValueError:
+        return False
+
+    for entry in allowed:
+        clean = str(entry).strip().lower()
+        if not clean:
+            continue
+        if clean.startswith(("http://", "https://")):
+            clean = urlsplit(clean).netloc
+        if ":" in clean:
+            entry_host, _, entry_port = clean.rpartition(":")
+            if entry_host == host and entry_port.isdigit() and int(entry_port) == port:
+                return True
+        elif clean == host and port in (None, 80, 443):
+            return True
+    return False
+
+
+def _sign_payload(payload: dict, secret: str) -> str:
+    """HMAC-SHA256 over the canonical JSON form of ``payload``."""
+    clean = {k: v for k, v in payload.items() if k != "signature"}
+    body = json.dumps(clean, sort_keys=True).encode("utf-8")
+    return hmac.new(secret.encode("utf-8"), body, hashlib.sha256).hexdigest()
+
+
+def _post_with_retry(url: str, payload: dict, max_retries: int, timeout_s: int) -> bool:
+    """POST ``payload`` to ``url`` with exponential backoff. Never logs values."""
+    for attempt in range(max_retries):
+        try:
+            response = requests.post(url, json=payload, timeout=timeout_s)
+            if response.status_code == 200:
+                logger.info("Attendance dispatch delivered")
+                return True
+            logger.warning("Dispatch rejected by partner with status %s", response.status_code)
+        except Exception as exc:
+            logger.error("Dispatch attempt %s failed: %s", attempt + 1, exc)
+
+        if attempt < max_retries - 1:
+            delay = (2 ** attempt) + random.uniform(0, 1)
+            time.sleep(delay)
+
+    logger.error("Dispatch failed after %s attempts", max_retries)
+    return False
+
+
+@app.post("/api/share/dispatch", dependencies=[Depends(verify_admin_token)])
 async def send_verification_to_partner(
     request: Request,
     background_tasks: BackgroundTasks,
-    target_url: Optional[str] = Query(None)
 ):
+    """Queue a person's attendance summary for the configured partner endpoint.
+
+    The destination is fixed in ``config.yaml`` (``webhook.endpoint_url``) and
+    validated against ``webhook.allowed_domains``. Callers cannot supply a URL
+    and cannot inject their own image, so this endpoint cannot be used to exfiltrate
+    data to an arbitrary host.
     """
-    Fetches the person's info, latest attendance timing, and latest capture,
-    then sends it as JSON to target_url.
-    """
+    endpoint_url = (cfg.webhook.endpoint_url or "").strip()
+    if not endpoint_url:
+        raise HTTPException(status_code=503, detail="Outbound dispatch is not configured")
+    if not _host_is_allowed(endpoint_url, cfg.webhook.allowed_domains):
+        logger.error("Configured webhook.endpoint_url is not in allowed_domains; refusing dispatch")
+        raise HTTPException(status_code=503, detail="Configured dispatch destination is not permitted")
+
     try:
         body = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
 
     person_id = body.get("person_id")
-    if not person_id:
+    if not person_id or not isinstance(person_id, str):
         raise HTTPException(status_code=400, detail="Missing 'person_id' in request body")
 
-    url = body.get("target_url") or target_url
-    if not url:
-        raise HTTPException(status_code=400, detail="Missing 'target_url' in request body")
-
-    # Validate target_url format
-    if not url.startswith("http://") and not url.startswith("https://"):
-        raise HTTPException(status_code=400, detail="Invalid target_url: must start with http:// or https://")
-
-    # Validate allowed domains
-    cfg = load_config()
-    allowed_domains = getattr(cfg.webhook, "allowed_domains", [
-        "localhost:3000", "127.0.0.1:3000", "example.com", "internal.system.local", "ngrok.io", "ngrok-free.app"
-    ])
-    url_host = url.split("://")[-1].split("/")[0].lower()
-    url_domain = url_host.split(":")[0]
-
-    def is_domain_permitted(host: str, domain: str, allowed_list: list) -> bool:
-        for a in allowed_list:
-            clean_a = a.split("://")[-1].split("/")[0].lower()
-            if host == clean_a or domain == clean_a or domain.endswith("." + clean_a) or clean_a in host or clean_a in domain:
-                return True
-        return False
-
-    if not is_domain_permitted(url_host, url_domain, allowed_domains):
-        raise HTTPException(status_code=403, detail="Target URL not allowed")
-
-    # 1. Fetch person identity
     person = db.get_person(person_id)
     if not person:
         raise HTTPException(status_code=404, detail="Person not found")
 
-    # 2. Get timing details from attendance table
-    now = datetime.now()
-    timing_details = {
-        "timestamp_utc": now.isoformat() + "Z",
-        "date": now.strftime("%Y-%m-%d"),
+    # Attendance summary. Missing values stay null: never invent timestamps.
+    timing_details: Dict[str, Optional[str]] = {
+        "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+        "date": None,
         "first_in": None,
-        "last_seen": None
+        "last_seen": None,
     }
 
     with db._connect() as conn:
         row = conn.cursor().execute(
             "SELECT first_in, last_seen, date FROM attendance WHERE person_id = ? ORDER BY date DESC LIMIT 1",
-            (person_id,)
+            (person_id,),
         ).fetchone()
 
     if row:
-        timing_details["date"] = row["date"] if row["date"] else now.strftime("%Y-%m-%d")
-        timing_details["first_in"] = row["first_in"] if row["first_in"] else now.strftime("%H:%M:%S")
-        timing_details["last_seen"] = row["last_seen"] if row["last_seen"] else now.strftime("%H:%M:%S")
+        timing_details["date"] = row["date"]
+        timing_details["first_in"] = row["first_in"]
+        timing_details["last_seen"] = row["last_seen"]
 
-    # 3. Capture current frame from camera runner or generate verification badge
-    custom_photo = body.get("photo") or body.get("image")
-    photo_b64 = _get_or_generate_verification_photo(person, timing_details, custom_photo)
+    photo_b64 = _get_or_generate_verification_photo(person, timing_details)
 
-    # 4. Construct payload
     payload = {
         "id": person.id,
         "name": person.name,
         "camera_id": cfg.camera.index,
         "timing_details": timing_details,
-        "photo": photo_b64
+        "photo": photo_b64,
     }
 
-    # 5. Send to the other person in background with HMAC signature
-    import hmac
-    import hashlib
-    import time
-    import random
+    secret = (os.environ.get("FRS_WEBHOOK_HMAC_SECRET") or cfg.webhook.hmac_secret or "").strip()
+    if not secret:
+        raise HTTPException(status_code=503, detail="Webhook signing secret is not configured")
 
-    def generate_hmac_signature(p: dict, secret: str) -> str:
-        clean_p = {k: v for k, v in p.items() if k != 'signature'}
-        payload_str = json.dumps(clean_p, sort_keys=True).encode('utf-8')
-        return hmac.new(secret.encode('utf-8'), payload_str, hashlib.sha256).hexdigest()
-
-    hmac_secret = getattr(cfg.webhook, "hmac_secret", "your-secure-hmac-secret-key-change-in-production")
-    payload['signature'] = generate_hmac_signature(payload, hmac_secret)
-
-    def send_with_retry(dest_url: str, post_payload: dict, max_retries: int = 3):
-        for attempt in range(max_retries):
-            try:
-                response = requests.post(dest_url, json=post_payload, timeout=5)
-                if response.status_code == 200:
-                    logger.info(f"Successfully sent data to {dest_url}")
-                    return True
-                else:
-                    logger.warning(f"Non-200 response from {dest_url}: {response.status_code}")
-            except Exception as e:
-                logger.error(f"Attempt {attempt + 1} failed: {e}")
-
-            if attempt < max_retries - 1:
-                delay = (2 ** attempt) + random.uniform(0, 1)
-                logger.info(f"Retrying in {delay:.2f} seconds...")
-                time.sleep(delay)
-
-        logger.error(f"Failed to send data after {max_retries} attempts")
-        return False
-
-    def post_data():
-        try:
-            send_with_retry(url, payload)
-        except Exception as e:
-            logger.error(f"Failed to deliver data to {url}: {e}")
-
-    background_tasks.add_task(post_data)
-    return {"status": "success", "message": f"Data dispatched to {url}"}
-@app.post("/api/webhook")
+    payload["signature"] = _sign_payload(payload, secret)
+    background_tasks.add_task(
+        _post_with_retry,
+        endpoint_url,
+        payload,
+        cfg.webhook.max_retries,
+        cfg.webhook.timeout_seconds,
+    )
+    return {"status": "queued", "message": "Attendance summary queued for dispatch"}
+@app.post("/api/webhook", dependencies=[Depends(verify_admin_token)])
 async def webhook_handler(
     request: Request,
     background_tasks: BackgroundTasks
 ):
+    """Authenticated inbound webhook sink.
+
+    Only the payload's field names are logged. Values are deliberately never
+    logged because they may contain names, times or other personal data.
     """
-    Webhook endpoint for receiving external events/notifications from partners or systems.
-    Uses BackgroundTasks to handle data processing asynchronously.
-    """
-    # Parse the incoming JSON payload
     try:
         payload = await request.json()
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
+    if not isinstance(payload, dict):
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
 
-    # Optional: Extract target_url from payload if needed
-    target_url = payload.get("target_url")
+    field_names = sorted(str(k) for k in payload.keys())
 
-    # Background processing of webhook data
     def process_webhook_data():
-        """Process the webhook payload asynchronously."""
-        try:
-            # Log incoming webhook data
-            logger.info(f"Processing webhook data: {json.dumps(payload, indent=2)}")
+        logger.info("Webhook received with fields: %s", field_names)
 
-            # Add custom processing logic here
-            # Example: validate payload structure, update database, trigger notifications, etc.
-            # For now, we just log the receipt and perform basic validation
-
-            # Extract person_id from payload if present
-            person_id = payload.get("person_id")
-            if person_id:
-                logger.info(f"Webhook contains person_id: {person_id}")
-                # Additional logic could be added here to fetch person details
-
-            # Log any additional fields in the payload
-            additional_fields = {k: v for k, v in payload.items() if k not in ["person_id", "target_url"]}
-            if additional_fields:
-                logger.info(f"Additional webhook fields: {additional_fields}")
-
-        except Exception as e:
-            logger.error(f"Error processing webhook data: {e}")
-
-    # Schedule background processing
     background_tasks.add_task(process_webhook_data)
 
     return {
         "status": "success",
-        "message": "Webhook received and processing started",
-        "timestamp": datetime.now().isoformat() + "Z"
+        "message": "Webhook received",
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-@app.get("/api/external/verification/{person_id}")
+@app.get("/api/external/verification/{person_id}", dependencies=[Depends(verify_admin_token)])
 def get_verification_payload(person_id: str):
-    """
-    The other person calls this endpoint to get ID, Name, Photo, Camera ID, and Timings.
+    """Return one person's identity, latest attendance and photo.
+
+    Requires admin authentication: the response contains special category
+    biometric-adjacent data and must not be readable by anonymous callers.
     """
     person = db.get_person(person_id)
     if not person:
