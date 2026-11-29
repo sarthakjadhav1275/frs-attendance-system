@@ -9,7 +9,7 @@ A face recognition system built with machine learning that marks attendance and 
 ## Features
 
 - **Guided Enrollment**: Multi-sample guided capture with face size, blur, and head-pose validation.
-- **Biometric Minimization**: Converts face samples to 512-dimensional $L_2$-normalized ArcFace vectors; raw images are discarded immediately after extraction.
+- **Biometric Minimization**: Enrollment converts face samples to 512-dimensional $L_2$-normalized ArcFace vectors and discards the raw images immediately. Optional attendance evidence (off by default) is the only path that stores a camera frame.
 - **Local-Only Execution**: The backend binds strictly to `127.0.0.1` and the web UI makes no external network requests (verified via `scripts/check_no_external.py`). The one outbound path, partner dispatch, is disabled until `webhook.endpoint_url` is configured and its signing key is supplied through `FRS_WEBHOOK_HMAC_SECRET`.
 - **Liveness Verification**: Passive texture reflectance scoring with active blink and head-turn challenge modes.
 - **Multi-Camera Monitoring**: Simultaneous camera feeds with independent power, status and MJPEG streams. Detector, embedder and gallery are shared; only the designated entry camera can release the turnstile.
@@ -119,6 +119,19 @@ $env:FRS_WEBHOOK_HMAC_SECRET = "<long random secret>"
 
 Callers cannot choose the destination URL, and `POST /api/share/dispatch`
 returns `503` while dispatch is unconfigured.
+
+### 6. Attendance Evidence
+
+Evidence is off by default. When `evidence.enabled` is true, each allow decision
+saves the unannotated camera frame under `data/evidence/<date>/`, the event row
+records its path, and the authenticated endpoint `GET /api/evidence/{event_id}`
+serves it with `Cache-Control: no-store`. Files older than
+`evidence.retention_days` are purged at startup.
+
+A full frame includes everyone in view, not only the identified person. Treat it
+as the highest-risk data in the system: keep retention short, restrict access,
+and put a lawful basis and visible notice in place before enabling it. Evidence
+files live under the gitignored `data/` directory.
 
 ---
 

@@ -98,3 +98,14 @@ webhook:
   hmac_secret: ""           # leave empty; use FRS_WEBHOOK_HMAC_SECRET
   max_retries: 3
   timeout_seconds: 5
+
+# --- Attendance evidence ---------------------------------------------------
+# Full-frame evidence captures everyone in view, including bystanders who have
+# not consented, so it is off by default. When enabled, one JPEG per allow
+# decision is written under `dir`, deleted after `retention_days`, and served
+# only to an authenticated admin through GET /api/evidence/{event_id}.
+evidence:
+  enabled: false
+  dir: data/evidence
+  retention_days: 7
+  jpeg_quality: 85

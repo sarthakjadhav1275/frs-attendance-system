@@ -656,8 +656,40 @@ async def get_events(
     camera_labels = {camera.id: camera.label for camera in cfg.cameras}
     for event in events:
         event["camera_label"] = camera_labels.get(event.get("camera_id") or "", "")
+        event["evidence_url"] = (
+            f"/api/evidence/{event['id']}" if event.get("snapshot_path") else None
+        )
 
     return {"events": events}
+
+
+@app.get("/api/evidence/{event_id}", dependencies=[Depends(verify_admin_token)])
+def get_evidence(event_id: int):
+    """Return the full camera frame stored for an attendance event.
+
+    Evidence is optional and disabled by default. The file path comes from the
+    database and is resolved inside the evidence root, so a stored value cannot
+    escape the directory. Responses are never cached.
+    """
+    with db._connect() as conn:
+        row = conn.cursor().execute(
+            "SELECT snapshot_path FROM event WHERE id = ?", (event_id,)
+        ).fetchone()
+
+    if row is None or not row["snapshot_path"]:
+        raise HTTPException(status_code=404, detail="No evidence stored for this event")
+
+    path = runner.evidence.resolve(row["snapshot_path"])
+    if path is None:
+        raise HTTPException(status_code=404, detail="Evidence file is missing")
+
+    return FileResponse(
+        path,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"},
+    )
+
+
 @app.get("/api/mode", dependencies=[Depends(verify_admin_token)])
 async def get_mode():
     """Get current operating mode (attendance or entry)."""

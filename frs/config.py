@@ -138,6 +138,21 @@ class WebhookConfig:
 
 
 @dataclass
+class EvidenceConfig:
+    """Full-frame attendance evidence. Disabled by default.
+
+    A full frame captures everyone in view, not just the identified person, so
+    this is opt-in, kept for a short retention window and served only to an
+    authenticated admin.
+    """
+
+    enabled: bool = False
+    dir: str = "data/evidence"
+    retention_days: int = 7
+    jpeg_quality: int = 85
+
+
+@dataclass
 class Config:
     """Top-level configuration. Loaded from ``config.yaml``."""
 
@@ -151,6 +166,7 @@ class Config:
     storage: StorageConfig
     cameras: list[CameraSourceConfig] = field(default_factory=list)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
+    evidence: EvidenceConfig = field(default_factory=EvidenceConfig)
 
     @property
     def mode(self) -> str:
@@ -258,6 +274,7 @@ def load_config(path: Path | str = CONFIG_PATH) -> Config:
         operation=OperationConfig(**raw["operation"]),
         storage=StorageConfig(**raw["storage"]),
         webhook=WebhookConfig(**raw["webhook"]) if "webhook" in raw else WebhookConfig(),
+        evidence=EvidenceConfig(**raw["evidence"]) if "evidence" in raw else EvidenceConfig(),
     )
 
 

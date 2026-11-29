@@ -57,6 +57,8 @@ All in `frs/core` unless noted. Embeddings are `float32[512]`, L2-normalised.
 | `door_open_s` | simulated unlock duration | tune manually |
 | `webhook.endpoint_url` | fixed outbound dispatch destination; empty disables dispatch | operator |
 | `webhook.allowed_domains` | exact hosts dispatch may reach | operator |
+| `evidence.enabled` | store a full camera frame per allow decision | operator (default off) |
+| `evidence.retention_days` | days before evidence files are purged | operator |
 
 Secrets are not stored in `config.yaml`. The admin password exists only as a
 scrypt hash in SQLite, and the dispatch signing key is read from
@@ -97,6 +99,15 @@ data/ models/ results/    (gitignored)
 
 ## 9. Privacy by design
 Store embeddings, not photos. Encrypt the database. Keep everything local.
+
+Attendance evidence is the one exception, and it is off by default. When
+`evidence.enabled` is true, each allow decision writes one **full camera frame**
+to `data/evidence/<date>/`. A full frame shows everyone in view, including
+bystanders who have not consented, so the feature is opt-in, files are deleted
+after `evidence.retention_days` (purged on startup), and they are served only to
+an authenticated admin through `GET /api/evidence/{event_id}`. There is no
+public or static route to the evidence directory. Before enabling it, record the
+lawful basis and tell people in view that they may be recorded.
 Provide delete-person and a consent record. See `PRIVACY_AND_CONSENT.md`.
 
 ## 10. Backend API and web UI
@@ -150,7 +161,8 @@ flowchart LR
 | `PATCH /api/people/{id}`, `DELETE /api/people/{id}` | disable; delete person and data |
 | `POST /api/enroll/{id}/start`, `POST /api/enroll/{id}/cancel` | guided enrollment (progress and prompts arrive over the WebSocket) |
 | `GET /api/attendance?date=`, `GET /api/attendance/export.csv` | table and CSV, including source camera |
-| `GET /api/events?mode=&decision=&camera_id=&from=&to=` | event log with camera labels |
+| `GET /api/events?mode=&decision=&camera_id=&from=&to=` | event log with camera labels and `evidence_url` when a frame exists |
+| `GET /api/evidence/{event_id}` | stored full camera frame for one event, authenticated, `no-store` |
 | `GET /api/mode`, `PUT /api/mode` | attendance or entry |
 | `GET /api/config` | read-only thresholds |
 | `GET /api/cameras` | configured cameras with live status |

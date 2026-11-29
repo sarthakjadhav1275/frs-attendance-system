@@ -39,6 +39,7 @@ from frs.core.tracker import Track, Tracker
 from frs.service.attendance import AttendanceService
 from frs.service.db import Audit, Database, Event
 from frs.service.door import DoorController
+from frs.service.evidence import EvidenceStore
 
 logger = logging.getLogger(__name__)
 
@@ -356,7 +357,7 @@ class CameraWorker:
 
             assert liveness_result is not None  # quality passed, so liveness ran
             self._annotate(annotated, track, decision, liveness_result, quality_report)
-            self._persist(track, decision, liveness_result)
+            self._persist(track, decision, liveness_result, frame)
 
         self._store_frames(frame, annotated)
 
@@ -408,11 +409,18 @@ class CameraWorker:
         track: Track,
         decision: Decision,
         liveness_result: LivenessResult,
+        frame: Optional[np.ndarray] = None,
     ) -> None:
         dec_str = decision.decision.value
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         if dec_str == "allow" and decision.person_id:
+            # Full-frame evidence is opt-in. ``frame`` is the unannotated camera
+            # frame, so it includes everyone in view; retention and access are
+            # handled by EvidenceStore and the authenticated API.
+            snapshot_path = self.manager.evidence.save(
+                frame, self.camera.id, decision.person_id
+            )
             event = Event(
                 id=0,
                 ts=now_str,
@@ -422,7 +430,7 @@ class CameraWorker:
                 score=decision.score,
                 margin=decision.margin,
                 liveness=liveness_result.passive_score,
-                snapshot_path=None,
+                snapshot_path=snapshot_path,
                 camera_id=self.camera.id,
             )
             self.manager.db.log_event(event)
@@ -519,6 +527,9 @@ class Runner:
         self.db = Database()
         self.attendance_service = AttendanceService(self.db)
         self.door = DoorController(on_state_change=self._on_door_state_change)
+        self.evidence = EvidenceStore(self.cfg.evidence)
+        if self.evidence.enabled:
+            self.evidence.purge_expired()
 
         # Shared, thread-safe models and state.
         self.detector = Detector()
