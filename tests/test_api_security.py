@@ -118,8 +118,11 @@ def test_t7d_cors_restriction():
     assert resp_bad.headers.get("access-control-allow-origin") is None
 
 
-def test_t7e_deletion_cleanup(tmp_path):
-    # Setup test person, embedding, attendance, and snapshot file
+def test_t7e_deletion_cleanup(tmp_path, monkeypatch):
+    # Setup test person, embedding, attendance, and evidence file. Evidence
+    # paths are stored relative to the evidence root, so the fixture keeps the
+    # file inside it.
+    monkeypatch.setattr(db.cfg.evidence, "dir", str(tmp_path))
     pid = "P_TEST_DELETE_99"
     db.add_person(Person(id=pid, name="Delete Subject"))
     db.add_embedding(Embedding(person_id=pid, vector=b"\x00" * 512, created_at="2026-11-01T00:00:00Z"))
@@ -132,7 +135,7 @@ def test_t7e_deletion_cleanup(tmp_path):
         mode="attendance",
         person_id=pid,
         decision="allow",
-        snapshot_path=str(snap_file),
+        snapshot_path=snap_file.name,
     ))
 
     with db._connect() as conn:
@@ -261,3 +264,27 @@ def test_t7i_websocket_accepts_valid_token():
     with client.websocket_connect(f"/ws/events?token={token}") as ws:
         msg = ws.receive_json()
     assert msg["type"] == "door"
+
+
+def test_t7j_spa_route_blocks_path_traversal():
+    """The SPA catch-all must never serve files outside dist/."""
+    from fastapi import HTTPException
+    from frs.service.api import serve_spa_route
+
+    for attempt in ("../config.yaml", "../../data/frs.db", "..%2fconfig.yaml"):
+        try:
+            response = serve_spa_route(attempt)
+        except HTTPException as exc:
+            assert exc.status_code == 404
+            continue
+        path = str(getattr(response, "path", ""))
+        assert not path.endswith("config.yaml")
+        assert not path.endswith("frs.db")
+
+
+def test_t7j_spa_http_traversal_does_not_leak_config():
+    """An encoded traversal request must not return repository content."""
+    client = TestClient(app)
+    resp = client.get("/%2e%2e/config.yaml")
+    assert b"tau_attendance" not in resp.content
+    assert b"storage:" not in resp.content

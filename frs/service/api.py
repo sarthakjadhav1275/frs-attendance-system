@@ -1351,9 +1351,16 @@ if (dist_dir / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(dist_dir / "assets")), name="assets")
 @app.get("/{full_path:path}")
 def serve_spa_route(full_path: str):
-    target = dist_dir / full_path
-    if target.is_file():
+    """Serve a built SPA asset, or ``index.html`` for client-side routes.
+
+    The request path is resolved inside ``dist/`` and rejected if it escapes,
+    so encoded traversal such as ``/%2e%2e/data/frs.db`` cannot read repository
+    or database files.
+    """
+    dist_root = dist_dir.resolve()
+    target = (dist_root / full_path).resolve()
+    if target.is_relative_to(dist_root) and target.is_file():
         return FileResponse(target)
-    if (dist_dir / "index.html").exists():
-        return FileResponse(dist_dir / "index.html")
+    if (dist_root / "index.html").exists():
+        return FileResponse(dist_root / "index.html")
     raise HTTPException(status_code=404, detail="Page not found")

@@ -132,6 +132,19 @@ def test_evidence_unknown_event_returns_404(store, admin_auth, monkeypatch):
     assert resp.status_code == 404
 
 
+def test_remove_person_deletes_evidence(store, monkeypatch):
+    """Deleting a person must also delete their stored evidence frames."""
+    monkeypatch.setattr(db.cfg.evidence, "dir", str(store.root))
+    rel = store.save(_frame(), "cam-01", "evidence_p4")
+    _log_allow("evidence_p4", rel)
+
+    resolved = store.resolve(rel)
+    assert resolved is not None and resolved.is_file()
+
+    assert db.remove_person("evidence_p4") is True
+    assert not resolved.exists()
+
+
 def test_events_expose_evidence_url(store, admin_auth, monkeypatch):
     monkeypatch.setattr(runner, "evidence", store)
     rel = store.save(_frame(), "cam-01", "evidence_p3")

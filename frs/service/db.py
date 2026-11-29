@@ -261,15 +261,26 @@ class Database:
         with self._connect() as conn:
             cursor = conn.cursor()
             try:
-                # 1. Clean up snapshot files on disk
+                # 1. Clean up evidence frames on disk. Paths are stored
+                #    relative to the evidence root, so resolve them there and
+                #    refuse anything outside it.
                 cursor.execute("SELECT snapshot_path FROM event WHERE person_id = ?", (person_id,))
+                evidence_root = Path(self.cfg.evidence.dir).resolve()
                 for row in cursor.fetchall():
                     snap_p = row["snapshot_path"]
-                    if snap_p and Path(snap_p).exists():
-                        try:
-                            Path(snap_p).unlink()
-                        except Exception:
-                            pass
+                    if not snap_p:
+                        continue
+                    candidate = Path(snap_p)
+                    if not candidate.is_absolute():
+                        candidate = evidence_root / candidate
+                    candidate = candidate.resolve()
+                    if not candidate.is_relative_to(evidence_root):
+                        continue
+                    try:
+                        candidate.unlink(missing_ok=True)
+                        candidate.parent.rmdir()  # drop the empty day folder
+                    except OSError:
+                        pass
 
                 # 2. Delete database records
                 cursor.execute("DELETE FROM embedding WHERE person_id = ?", (person_id,))
