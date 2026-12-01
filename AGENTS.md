@@ -27,8 +27,9 @@ a later stage unless asked.
 
 ## Structure (details in docs/ARCHITECTURE.md)
 `frs/core` (vision logic), `frs/service` (db, attendance, door, runner,
-FastAPI api), `web/` (separate React frontend), `frs/eval` (experiments),
-`tests/`, `docs/`, plus gitignored `data/`, `models/`, `results/`.
+FastAPI api), `web/` (separate React frontend), `site/` (static marketing
+site, no build), `frs/eval` (experiments), `tests/`, `docs/`, plus gitignored
+`data/`, `models/`, `results/`.
 
 ## Rules
 - `frs/core` must not import UI, database, FastAPI or web code. Keep it pure and typed.
