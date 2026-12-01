@@ -1,26 +1,58 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../contexts/AuthContext";
-import { api, SystemStats } from "../api/client";
+import { api, Role, SystemStats } from "../api/client";
 import {
   Activity,
   CalendarCheck2,
   ChevronDown,
   LogOut,
   Menu,
+  ShieldCheck,
   Sliders,
   Users,
   Camera,
   X,
 } from "lucide-react";
 
-const navItems = [
-  { to: "/live", label: "Monitor", index: "01", icon: Camera },
-  { to: "/events", label: "Activity", index: "02", icon: Activity },
-  { to: "/people", label: "People", index: "03", icon: Users },
-  { to: "/attendance", label: "Attendance", index: "04", icon: CalendarCheck2 },
-  { to: "/settings", label: "System", index: "05", icon: Sliders },
+interface NavItem {
+  to: string;
+  label: string;
+  index: string;
+  icon: typeof Camera;
+  minimum: Role;
+}
+
+const navItems: NavItem[] = [
+  { to: "/live", label: "Monitor", index: "01", icon: Camera, minimum: "admin" },
+  { to: "/events", label: "Activity", index: "02", icon: Activity, minimum: "admin" },
+  { to: "/people", label: "People", index: "03", icon: Users, minimum: "admin" },
+  {
+    to: "/attendance",
+    label: "Attendance",
+    index: "04",
+    icon: CalendarCheck2,
+    minimum: "viewer",
+  },
+  { to: "/settings", label: "System", index: "05", icon: Sliders, minimum: "admin" },
+  { to: "/accounts", label: "Access", index: "06", icon: ShieldCheck, minimum: "admin" },
 ];
+
+const ROLE_LABEL: Record<Role, string> = {
+  viewer: "Viewer",
+  admin: "Admin",
+  superadmin: "Superadmin",
+};
+
+function initials(label: string | null): string {
+  if (!label) return "—";
+  const parts = label.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return "—";
+  return parts
+    .slice(0, 2)
+    .map((part) => part.charAt(0).toUpperCase())
+    .join("");
+}
 
 function Brand() {
   return (
@@ -44,7 +76,7 @@ function Brand() {
 }
 
 export default function Shell({ children }: { children?: ReactNode }) {
-  const { logout } = useAuth();
+  const { logout, hasRole, label, role } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [stats, setStats] = useState<SystemStats | null>(null);
@@ -53,12 +85,16 @@ export default function Shell({ children }: { children?: ReactNode }) {
   const [accountOpen, setAccountOpen] = useState(false);
   const accountRef = useRef<HTMLDivElement>(null);
 
+  const visibleNav = navItems.filter((item) => hasRole(item.minimum));
+
   useEffect(() => {
+    // Viewers cannot read /api/stats, so only load it for admin and above.
+    if (!hasRole("admin")) return;
     const load = () => api.getStats().then(setStats).catch(() => {});
     load();
     const interval = setInterval(load, 8000);
     return () => clearInterval(interval);
-  }, []);
+  }, [hasRole]);
 
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 1000);
@@ -117,7 +153,7 @@ export default function Shell({ children }: { children?: ReactNode }) {
         <Brand />
 
         <nav className="nav" aria-label="Primary">
-          {navItems.map((item) => (
+          {visibleNav.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
@@ -130,13 +166,17 @@ export default function Shell({ children }: { children?: ReactNode }) {
         </nav>
 
         <div className="mast-actions">
-          <span className="mast-live">
-            <i className={`dot ${stats?.camera_active ? "dot-live" : "dot-idle"}`} />
-            <span className="mono">
-              CAM {stats ? `${stats.cameras_active}/${stats.cameras_total}` : "—"}
-            </span>
-          </span>
-          <span className="mast-mode">{modeLabel}</span>
+          {hasRole("admin") && (
+            <>
+              <span className="mast-live">
+                <i className={`dot ${stats?.camera_active ? "dot-live" : "dot-idle"}`} />
+                <span className="mono">
+                  CAM {stats ? `${stats.cameras_active}/${stats.cameras_total}` : "—"}
+                </span>
+              </span>
+              <span className="mast-mode">{modeLabel}</span>
+            </>
+          )}
           <span className="mast-clock mono">{clockText}</span>
           <div className="mast-account" ref={accountRef}>
             <button
@@ -146,14 +186,19 @@ export default function Shell({ children }: { children?: ReactNode }) {
               aria-haspopup="menu"
               onClick={() => setAccountOpen((open) => !open)}
             >
-              AD <ChevronDown className="icon" />
+              {initials(label)} <ChevronDown className="icon" />
             </button>
             {accountOpen && (
               <div className="account-menu" role="menu">
                 <div className="account-menu-head">
-                  <strong>Administrator</strong>
-                  <span>LOCAL SESSION</span>
+                  <strong>{label ?? "Signed in"}</strong>
+                  <span>{role ? `${ROLE_LABEL[role]} · SHARED ACCESS` : "LOCAL SESSION"}</span>
                 </div>
+                {hasRole("admin") && (
+                  <button role="menuitem" onClick={() => navigate("/accounts")}>
+                    <ShieldCheck className="icon" /> Access &amp; password
+                  </button>
+                )}
                 <button role="menuitem" onClick={handleLogout}>
                   <LogOut className="icon" /> Sign out
                 </button>
@@ -173,41 +218,52 @@ export default function Shell({ children }: { children?: ReactNode }) {
 
       <div className="statusbar">
         <div className="status-item">
-          <span className="status-label">System</span>
+          <span className="status-label">Access</span>
           <span className="status-value">
-            <i className={`dot ${stats ? "dot-ok" : "dot-idle"}`} />
-            {stats ? "Operational" : "Connecting"}
+            <i className="dot dot-ok" />
+            {role ? ROLE_LABEL[role] : "—"}
           </span>
         </div>
-        <div className="status-item">
-          <span className="status-label">Mode</span>
-          <span className="status-value">{modeLabel}</span>
-        </div>
-        <div className="status-item">
-          <span className="status-label">Relay</span>
-          <span className="status-value">
-            <i className={`dot ${relayOpen ? "dot-ok" : "dot-idle"}`} />
-            {relayOpen ? "Unlocked" : "Locked"}
-          </span>
-        </div>
-        <div className="status-item">
-          <span className="status-label">Cameras</span>
-          <span className="status-value">
-            {stats ? `${stats.cameras_active} of ${stats.cameras_total} live` : "Standby"}
-          </span>
-        </div>
-        <div className="status-item">
-          <span className="status-label">Model</span>
-          <span className="status-value mono">buffalo_l</span>
-        </div>
-        <div className="status-item">
-          <span className="status-label">Gallery</span>
-          <span className="status-value mono">{stats ? stats.total_people : "—"}</span>
-        </div>
-        <div className="status-item">
-          <span className="status-label">Check-ins</span>
-          <span className="status-value mono">{stats ? stats.today_attendance : "—"}</span>
-        </div>
+        {hasRole("admin") && (
+          <>
+            <div className="status-item">
+              <span className="status-label">System</span>
+              <span className="status-value">
+                <i className={`dot ${stats ? "dot-ok" : "dot-idle"}`} />
+                {stats ? "Operational" : "Connecting"}
+              </span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Mode</span>
+              <span className="status-value">{modeLabel}</span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Relay</span>
+              <span className="status-value">
+                <i className={`dot ${relayOpen ? "dot-ok" : "dot-idle"}`} />
+                {relayOpen ? "Unlocked" : "Locked"}
+              </span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Cameras</span>
+              <span className="status-value">
+                {stats ? `${stats.cameras_active} of ${stats.cameras_total} live` : "Standby"}
+              </span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Model</span>
+              <span className="status-value mono">buffalo_l</span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Gallery</span>
+              <span className="status-value mono">{stats ? stats.total_people : "—"}</span>
+            </div>
+            <div className="status-item">
+              <span className="status-label">Check-ins</span>
+              <span className="status-value mono">{stats ? stats.today_attendance : "—"}</span>
+            </div>
+          </>
+        )}
         <div className="status-spacer" />
         <div className="status-item">
           <span className="status-label">Local time</span>
@@ -219,7 +275,7 @@ export default function Shell({ children }: { children?: ReactNode }) {
         <div className="mobile-nav-scrim" onClick={() => setMenuOpen(false)} aria-hidden="true" />
       )}
       <nav className={`mobile-nav${menuOpen ? " is-open" : ""}`} aria-label="Mobile navigation">
-        {navItems.map((item) => (
+        {visibleNav.map((item) => (
           <NavLink
             key={item.to}
             to={item.to}

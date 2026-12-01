@@ -94,6 +94,7 @@ export default function Attendance() {
     try {
       const res = await api.getAttendance(date || undefined);
       setRecords(res.attendance || []);
+      if (typeof res.total_people === "number") setTotalPeople(res.total_people);
     } catch {
       /* ignore */
     } finally {
@@ -109,10 +110,6 @@ export default function Attendance() {
     api
       .getAttendance()
       .then((res) => setTrendRecords(res.attendance || []))
-      .catch(() => {});
-    api
-      .listPeople()
-      .then((res) => setTotalPeople((res.people || []).length))
       .catch(() => {});
   }, []);
 

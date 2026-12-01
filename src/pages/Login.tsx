@@ -74,8 +74,10 @@ export default function Login() {
   const [checkingStatus, setCheckingStatus] = useState(true);
   const [clock, setClock] = useState(() => new Date());
 
-  const { login, setupPassword, authenticated } = useAuth();
+  const { login, setupPassword, authenticated, hasRole } = useAuth();
   const navigate = useNavigate();
+
+  const destination = () => (hasRole("admin") ? "/live" : "/attendance");
 
   useEffect(() => {
     const timer = setInterval(() => setClock(new Date()), 1000);
@@ -84,7 +86,7 @@ export default function Login() {
 
   useEffect(() => {
     if (authenticated) {
-      navigate("/live");
+      navigate(destination(), { replace: true });
       return;
     }
 
@@ -120,11 +122,11 @@ export default function Login() {
           setLoading(false);
           return;
         }
-        await setupPassword(password);
-        navigate("/live");
+        const role = await setupPassword(password);
+        navigate(role === "viewer" ? "/attendance" : "/live", { replace: true });
       } else {
-        await login(password);
-        navigate("/live");
+        const role = await login(password);
+        navigate(role === "viewer" ? "/attendance" : "/live", { replace: true });
       }
     } catch (err: any) {
       const detail = err.response?.data?.detail;
@@ -170,12 +172,12 @@ export default function Login() {
 
       <div className="login-form-side">
         <form className="login-form" onSubmit={handleSubmit}>
-          <div className="login-kicker">Administrator</div>
+          <div className="login-kicker">{setupRequired ? "First run" : "Shared access"}</div>
           <h2>{setupRequired ? "Set password" : "Sign in"}</h2>
           <p>
             {setupRequired
-              ? "Create the administrator password for this localhost instance."
-              : "Administrator access to this localhost instance."}
+              ? "Create the owner (superadmin) password for this installation."
+              : "Your password decides your access level: viewer, admin or superadmin."}
           </p>
 
           <div className="field">
@@ -252,7 +254,7 @@ export default function Login() {
             <span>
               {setupRequired
                 ? "At least 8 characters, not “admin”. Stored as a salted scrypt hash."
-                : "Session stays on this machine. Face data and embeddings never leave localhost."}
+                : "Accounts are shared per access level. Face data and embeddings never leave this machine."}
             </span>
           </div>
 

@@ -807,6 +807,39 @@
 .panel-body {
   padding: 16px;
 }
+.panel-meta {
+  font-size: 10px;
+  color: var(--ink-3);
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.inline-form .field {
+  margin-bottom: 0;
+  min-width: 180px;
+}
+.inline-form input,
+.inline-form .select {
+  height: 38px;
+  font-size: 12px;
+}
+.row-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 4px;
+  justify-content: flex-end;
+}
+.row-actions .btn {
+  white-space: nowrap;
+}
+.row-actions .input {
+  height: 30px;
+  width: 150px;
+  font-size: 11px;
+}
 .panel-note {
   display: flex;
   align-items: center;
@@ -814,6 +847,20 @@
   padding: 0 16px 13px;
   font-size: 9px;
   color: var(--ink-3);
+}
+.note-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 12px;
+  font-size: 10px;
+  line-height: 1.5;
+  color: var(--ink-3);
+}
+.note-line .icon {
+  width: 13px;
+  height: 13px;
+  margin-top: 1px;
 }
 
 /* ---------- tables ---------- */
@@ -860,6 +907,12 @@ table.data tbody tr:hover td:first-child {
 .td-action {
   width: 40px;
   text-align: right;
+}
+/* A column of row-level buttons: keep it on one line, sized to its content. */
+.col-actions {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
 }
 .td-action .icon {
   width: 12px;

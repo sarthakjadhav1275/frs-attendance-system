@@ -9,6 +9,28 @@ const getApiBase = () => {
   return "http://localhost:8000/api";
 };
 
+export type Role = "viewer" | "admin" | "superadmin";
+
+export const ROLE_RANK: Record<Role, number> = {
+  viewer: 1,
+  admin: 2,
+  superadmin: 3,
+};
+
+export function roleAtLeast(role: Role | null, minimum: Role): boolean {
+  if (!role) return false;
+  return ROLE_RANK[role] >= ROLE_RANK[minimum];
+}
+
+export interface AccountItem {
+  id: string;
+  label: string;
+  role: Role;
+  active: boolean;
+  created_at?: string;
+  last_login_at?: string | null;
+}
+
 export interface PersonItem {
   id: string;
   name: string;
@@ -99,9 +121,16 @@ class ApiClient {
     this.client.interceptors.response.use(
       (response) => response,
       (error) => {
-        if (error.response?.status === 401 && !window.location.pathname.includes("/login")) {
+        const status = error.response?.status;
+        // 401 means the session is gone (expired, revoked, account disabled):
+        // drop the cached identity and send the user back to sign in.
+        // 403 means the session is valid but the role is too low: never sign
+        // out for that, the caller decides how to report it.
+        if (status === 401 && !window.location.pathname.includes("/login")) {
           this.token = null;
           localStorage.removeItem("frs_token");
+          localStorage.removeItem("frs_role");
+          localStorage.removeItem("frs_label");
           window.location.href = "/login";
         }
         return Promise.reject(error);
@@ -122,18 +151,92 @@ class ApiClient {
     return res.data;
   }
 
-  async getAuthStatus(): Promise<{ setup_required: boolean; mode: string }> {
+  async getAuthStatus(): Promise<{
+    setup_required: boolean;
+    mode: string;
+    institute?: string;
+  }> {
     const res = await this.client.get("/auth/status");
     return res.data;
   }
 
-  async setupPassword(password: string): Promise<{ token: string; message: string }> {
+  async setupPassword(
+    password: string
+  ): Promise<{ token: string; role: Role; label: string; message: string }> {
     const res = await this.client.post("/auth/setup", { password });
     return res.data;
   }
 
-  async login(password: string): Promise<{ token: string }> {
+  async login(
+    password: string
+  ): Promise<{ token: string; role: Role; label: string }> {
     const res = await this.client.post("/auth/login", { password });
+    return res.data;
+  }
+
+  async me(): Promise<{
+    label: string;
+    role: Role;
+    account_id: string;
+    institute: string;
+  }> {
+    const res = await this.client.get("/auth/me");
+    return res.data;
+  }
+
+  async logout(): Promise<void> {
+    // Send the token explicitly: the caller may clear the client token before
+    // this request leaves, and the session must still be revoked server-side.
+    const token = this.token;
+    await this.client.post(
+      "/auth/logout",
+      undefined,
+      token ? { headers: { Authorization: `Bearer ${token}` } } : undefined
+    );
+  }
+
+  async changePassword(current_password: string, new_password: string) {
+    const res = await this.client.post("/auth/change-password", {
+      current_password,
+      new_password,
+    });
+    return res.data;
+  }
+
+  async listAccounts(): Promise<{ accounts: AccountItem[] }> {
+    const res = await this.client.get("/accounts");
+    return res.data;
+  }
+
+  async createAccount(account: {
+    label: string;
+    role: Role;
+    password: string;
+  }): Promise<AccountItem> {
+    const res = await this.client.post("/accounts", account);
+    return res.data;
+  }
+
+  async updateAccount(
+    id: string,
+    data: { label?: string; role?: Role; active?: boolean; password?: string }
+  ): Promise<AccountItem> {
+    const res = await this.client.patch(`/accounts/${encodeURIComponent(id)}`, data);
+    return res.data;
+  }
+
+  async deleteAccount(id: string): Promise<{ message: string }> {
+    const res = await this.client.delete(`/accounts/${encodeURIComponent(id)}`);
+    return res.data;
+  }
+
+  async getInstitute(): Promise<{ name: string }> {
+    const res = await this.client.get("/institute");
+    return res.data;
+  }
+
+  async updateInstitute(name: string): Promise<{ name: string }> {
+    const res = await this.client.patch("/institute", { name });
     return res.data;
   }
 
@@ -213,7 +316,19 @@ class ApiClient {
     return res.data;
   }
 
-  async getAttendance(date?: string) {
+  async getAttendance(date?: string): Promise<{
+    attendance: Array<{
+      id?: string;
+      person_id: string;
+      name?: string;
+      date: string;
+      first_in?: string;
+      last_seen?: string;
+      source?: string;
+      source_label?: string;
+    }>;
+    total_people: number;
+  }> {
     const res = await this.client.get("/attendance", { params: { date } });
     return res.data;
   }
@@ -342,6 +457,9 @@ class ApiClient {
     const params = new URLSearchParams();
     if (raw) params.set("raw", "true");
     if (cameraId) params.set("camera_id", cameraId);
+    // An <img> tag cannot send an Authorization header, so the session token
+    // travels as a query parameter. The feed is admin-only.
+    if (this.token) params.set("token", this.token);
     const query = params.toString();
     return `${getApiBase()}/video${query ? `?${query}` : ""}`;
   }
