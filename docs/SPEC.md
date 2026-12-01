@@ -44,7 +44,7 @@ Web UI (a separate frontend that talks to the backend only through its API)
 - FR-16 Attendance page: date filter, table, source camera, CSV export.
 - FR-17 Events page: decisions with mode and camera filters, including denied and spoof events.
 - FR-18 Mode switch (attendance or entry) and a read-only view of current thresholds.
-- FR-19 Admin login; every API route except health, authentication setup/login, and the local MJPEG stream requires authentication.
+- FR-19 Role-based sign-in (`viewer`, `admin`, `superadmin`) with sessions persisted in SQLite; every API route except health, authentication status/setup/login and camera liveness requires a session, and each route enforces its minimum role.
 - FR-20 Camera management: list configured cameras, show per-camera state, and start or stop any camera independently.
 
 ## 5. Non-functional requirements (initial targets, validate in E6)
@@ -56,7 +56,7 @@ Web UI (a separate frontend that talks to the backend only through its API)
 
 ## 6. Security and privacy requirements
 - Data stays local. No cloud upload.
-- The API listens on localhost by default and requires admin authentication; the backend owns the cameras and the browser only receives the annotated streams.
+- The API listens on localhost by default and requires a session; the backend owns the cameras and the browser only receives the annotated streams.
 - Database file and embeddings are encrypted at rest (or stored in an encrypted folder) before any real use.
 - Consent is recorded, withdrawal is honored, and a manual fallback exists for anyone who declines.
 - See `PRIVACY_AND_CONSENT.md`.

@@ -16,7 +16,8 @@ A face recognition system built with machine learning that marks attendance and 
 - **Attendance Mode**: Configurable threshold ($\tau=0.55$) with automated debouncing, once-per-day attendance across all cameras, and CSV report generation.
 - **Entry Mode**: Stricter threshold ($\tau=0.65$) with runner-up margin rule ($\text{margin\_delta} = 0.10$) and simulated turnstile relay actuation.
 - **Simulated Turnstile & Exit Safety**: Monitor panel shows relay state with visual auto-relocking; physical emergency exit remains completely independent of software.
-- **Web UI**: Responsive React 18 + Vite 5 + TypeScript dashboard using the custom Signal design system (plain CSS, local Archivo and IBM Plex Mono fonts).
+- **Web UI**: Responsive React 18 + Vite 5 + TypeScript dashboard using the custom Signal design system (plain CSS, local Archivo and IBM Plex Mono fonts). Navigation and pages follow the signed-in access level.
+- **Role-Based Access**: Shared-credential accounts at `viewer` (attendance dashboard), `admin` (operations) and `superadmin` (accounts, institute settings, destructive data operations), with sessions persisted in SQLite. Enforced on the backend, not just hidden in the UI.
 - **FastAPI Backend**: REST, WebSocket live events (`/ws/events`), per-camera MJPEG video feeds (`/api/video?camera_id=`), and camera management endpoints.
 
 > The thresholds above are current deployment settings. The historical E2
@@ -35,6 +36,7 @@ A face recognition system built with machine learning that marks attendance and 
 | **`docs/DEMO_SCRIPT.md`** | Step-by-step operator walkthrough script for live demo and evaluation. |
 | **`docs/SPEC.md`** | System specification and operational requirements. |
 | **`docs/ARCHITECTURE.md`** | Pipeline design, database schemas, and API protocol specification. |
+| **`docs/ACCESS_CONTROL_PLAN.md`** | Access levels, shared-credential sign-in, permission matrix, and security rules. |
 | **`docs/DESIGN_SYSTEM.md`** | Signal visual system: tokens, typography, shell, page archetypes, components, and responsive rules. |
 | **`docs/IMPLEMENTATION_PLAN.md`** | Stage-by-stage implementation checklist and acceptance criteria. |
 | **`docs/PRIVACY_AND_CONSENT.md`** | Biometric data governance, consent procedures, and DPDP alignment. |
@@ -75,6 +77,11 @@ npm run dev
 - Open web dashboard: `http://localhost:5173`
 - Interactive API documentation: `http://127.0.0.1:8000/docs`
 
+On first run the dashboard asks for an owner password, which creates the
+`superadmin` account. Create the viewer and admin credentials on the Access
+page; each account needs its own password because sign-in matches the password
+to an account.
+
 ### 4. Configure Cameras
 
 Cameras are declared in `config.yaml` under `cameras`. Each entry has an `id`,
@@ -103,11 +110,26 @@ and retried without stopping the other feeds.
 
 ### 5. Authentication and Outbound Dispatch
 
-Set the admin password through `POST /api/auth/setup` on first run; only a
-scrypt hash is stored in SQLite. Every route requires a Bearer token except
-`/api/health`, `/api/auth/*`, `GET /api/camera/status` and `GET /api/video`
-(the browser renders those without headers). The live WebSocket takes the token
-as `?token=` because a browser cannot set headers on the handshake.
+Set the owner password through `POST /api/auth/setup` (or the login screen) on
+first run. That creates a `superadmin` account; only a salted scrypt hash is
+stored in SQLite. Sign-in is password-only: the matching account decides the
+access level, so every account needs a unique password.
+
+| Level | Can do |
+|---|---|
+| `viewer` | attendance dashboard only: records, percentages, first in, last seen, CSV |
+| `admin` | everything operational: people, enrolment, cameras, door, events, evidence, thresholds, mode, and viewer/admin accounts |
+| `superadmin` | the above, plus superadmin accounts, institute settings and destructive database operations |
+
+Admins create viewer and admin accounts on the Access page; only a superadmin
+can create another superadmin. The backend enforces every permission: hiding a
+page in the UI is a convenience, not the boundary.
+
+Sessions are stored in SQLite and survive restarts. Every route needs a session
+except `/api/health`, `/api/auth/status`, `/api/auth/setup`, `/api/auth/login`
+and `GET /api/camera/status` (liveness only). The live WebSocket and the MJPEG
+stream take the token as `?token=` because a browser cannot set headers on a
+handshake or an `<img>` request; both require admin.
 
 Partner dispatch is off by default. To enable it, set `webhook.endpoint_url` in
 `config.yaml` to a host listed in `webhook.allowed_domains` and export the

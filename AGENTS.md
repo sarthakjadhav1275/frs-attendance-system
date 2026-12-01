@@ -35,8 +35,15 @@ FastAPI api), `web/` (separate React frontend), `frs/eval` (experiments),
 - `web/` talks to the backend ONLY through the documented REST/WebSocket API
   (docs/ARCHITECTURE.md section 10): no shared code, no direct DB access.
 - The backend process owns the camera; the browser only receives the stream.
-- The API binds to localhost and requires admin authentication. Never expose
-  it on a network without auth.
+- The API binds to localhost and requires a session. Never expose it on a
+  network without auth.
+- Access levels are `viewer` < `admin` < `superadmin` (docs/ACCESS_CONTROL_PLAN.md).
+  Enforce every permission on the backend with `require_role`; hiding a page in
+  the UI is a convenience, never the boundary. New routes need a role and a row
+  in the permission-matrix test.
+- Accounts are shared credentials, one per level, not people. Passwords must be
+  unique because login matches the password to an account. Audit records the
+  account label, never a human.
 - No magic numbers. Every threshold and parameter lives in `config.yaml`
   (loaded into a dataclass). Values marked "calibrate" are set from experiment E2.
 - Never commit face images, embeddings, database files or model weights.

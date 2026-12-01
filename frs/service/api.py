@@ -1347,7 +1347,9 @@ async def websocket_events(websocket: WebSocket):
     """
     token = websocket.query_params.get("token")
     principal = token_manager.resolve(token or "") if token else None
-    if principal is None:
+    # The feed carries names and live decisions, so it is admin and above. A
+    # viewer has no reason to subscribe and must not receive identity data.
+    if principal is None or not principal.at_least("admin"):
         await websocket.close(code=1008)  # policy violation
         return
     await websocket.accept()

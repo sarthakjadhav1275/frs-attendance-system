@@ -239,6 +239,17 @@ def test_viewer_cannot_open_the_live_video(roles):
     assert resp.status_code == 401
 
 
+def test_viewer_cannot_subscribe_to_live_events(roles):
+    """The live feed carries names and decisions, so viewers must not receive it."""
+    from starlette.websockets import WebSocketDisconnect
+
+    _, headers = roles["viewer"]
+    token = headers["Authorization"].split(" ", 1)[1]
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect(f"/ws/events?token={token}"):
+            pass
+
+
 def test_admin_can_open_the_live_video(roles):
     _, headers = roles["admin"]
     token = headers["Authorization"].split(" ", 1)[1]

@@ -60,8 +60,8 @@ All in `frs/core` unless noted. Embeddings are `float32[512]`, L2-normalised.
 | `evidence.enabled` | store a full camera frame per allow decision | operator (default off) |
 | `evidence.retention_days` | days before evidence files are purged | operator |
 
-Secrets are not stored in `config.yaml`. The admin password exists only as a
-scrypt hash in SQLite, and the dispatch signing key is read from
+Secrets are not stored in `config.yaml`. Account passwords exist only as scrypt
+hashes in SQLite, and the dispatch signing key is read from
 `FRS_WEBHOOK_HMAC_SECRET`.
 
 ## 5. Data model (SQLite)
@@ -71,8 +71,17 @@ embedding(id, person_id, vector BLOB, quality, created_at)
 event(id, ts, mode, person_id NULL, decision, score, margin, liveness, snapshot_path NULL)
 attendance(person_id, date, first_in, last_seen, source)
 audit(id, ts, actor, action)
+institute(id, name, created_at, updated_at)
+account(id, label, role, password_hash, active, created_at, updated_at, last_login_at)
+session(token_hash, account_id, created_at, expires_at)
 ```
 Deleting a person removes their embeddings and any snapshots linked to them.
+
+There is one `institute` row per installation: each institute is a separate
+install, so no tenant column exists anywhere. `account.label` is the shared
+credential's name ("Front desk"), not a person: the audit log records the
+account, not a human. `session.token_hash` is the SHA-256 of the bearer token,
+so a database copy does not leak usable sessions.
 
 ## 6. Entry-mode rules
 - Evaluate the largest face only; log possible tailgating if another face is close.
@@ -153,32 +162,45 @@ flowchart LR
   added later.
 
 ### Routes
-| Route | Purpose |
-|---|---|
-| `POST /api/auth/login` | admin login, returns a token |
-| `GET /api/health` | liveness probe, no auth |
-| `GET /api/people`, `POST /api/people` | list people; create with consent |
-| `PATCH /api/people/{id}`, `DELETE /api/people/{id}` | disable; delete person and data |
-| `POST /api/enroll/{id}/start`, `POST /api/enroll/{id}/cancel` | guided enrollment (progress and prompts arrive over the WebSocket) |
-| `GET /api/attendance?date=`, `GET /api/attendance/export.csv` | table and CSV, including source camera |
-| `GET /api/events?mode=&decision=&camera_id=&from=&to=` | event log with camera labels and `evidence_url` when a frame exists |
-| `GET /api/evidence/{event_id}` | stored full camera frame for one event, authenticated, `no-store` |
-| `GET /api/mode`, `PUT /api/mode` | attendance or entry |
-| `GET /api/config` | read-only thresholds |
-| `GET /api/cameras` | configured cameras with live status |
-| `GET /api/cameras/{id}/status` | one camera's status |
-| `POST /api/cameras/{id}/toggle` | start or stop one camera |
-| `GET /api/video?camera_id=` | MJPEG annotated stream per camera |
-| `POST /api/door/unlock` | manual simulated unlock, authenticated and audited |
-| `POST /api/share/dispatch` | queue an attendance summary to the configured partner endpoint, authenticated |
-| `POST /api/webhook` | authenticated inbound webhook sink; only field names are logged |
-| `GET /api/external/verification/{id}` | identity, latest attendance and photo, authenticated |
-| `WS /ws/events?token=` | live messages; the session token is required |
+Access levels are `viewer` < `admin` < `superadmin`. A route marked `admin`
+also admits a superadmin.
 
-Every route except `/api/health`, `/api/auth/*`, `GET /api/camera/status` and
-`GET /api/video` requires an admin Bearer token. The two camera reads stay open
-because the browser renders them through `<img>`/polling and cannot attach the
-header; they expose only camera liveness, never identity or attendance data.
+| Route | Minimum role | Purpose |
+|---|---|---|
+| `POST /api/auth/setup` | none | create the first superadmin; refused once any account exists |
+| `POST /api/auth/login` | none | password-only sign-in; the matching account decides the role |
+| `GET /api/auth/status` | none | whether setup is required |
+| `POST /api/auth/logout` | any | revoke the caller's session |
+| `GET /api/auth/me` | any | `{label, role, account_id, institute}` |
+| `POST /api/auth/change-password` | any | change own password, revoking other sessions |
+| `GET /api/health` | none | liveness probe |
+| `GET /api/camera/status` | none | camera liveness only, no identity or attendance |
+| `GET /api/stats` | viewer | dashboard counters |
+| `GET /api/attendance?date=`, `GET /api/attendance/export.csv` | viewer | table and CSV with `total_people`, so percentages need no people access |
+| `GET /api/accounts`, `POST /api/accounts`, `PATCH /api/accounts/{id}`, `DELETE /api/accounts/{id}` | admin | account management; an admin cannot create or edit a superadmin |
+| `GET /api/institute` | admin | institute display name |
+| `PATCH /api/institute` | superadmin | rename the installation |
+| `GET /api/people`, `POST /api/people` | admin | list people; create with consent |
+| `PATCH /api/people/{id}`, `DELETE /api/people/{id}` | admin | disable; delete person and data |
+| `POST /api/enroll/{id}/start`, `POST /api/enroll/{id}/cancel`, `POST /api/enroll/{id}/snap`, `POST /api/enroll/{id}/upload` | admin | guided enrollment |
+| `GET /api/events?...` | admin | event log with camera labels and `evidence_url` |
+| `GET /api/evidence/{event_id}` | admin | stored full camera frame, `no-store` |
+| `GET /api/mode`, `PUT /api/mode` | admin | attendance or entry |
+| `GET /api/config`, `POST /api/config/thresholds` | admin | thresholds |
+| `GET /api/cameras`, `GET /api/cameras/{id}/status` | admin | configured cameras with live status |
+| `POST /api/cameras/{id}/toggle`, `POST /api/camera/toggle` | admin | start or stop a camera |
+| `GET /api/video?camera_id=&token=`, `GET /api/video_feed` | admin | MJPEG annotated stream; the token is a query parameter |
+| `POST /api/door/unlock` | admin | manual simulated unlock, audited |
+| `POST /api/share/dispatch` | admin | queue an attendance summary to the fixed partner endpoint |
+| `POST /api/webhook` | admin | inbound webhook sink; only field names are logged |
+| `GET /api/external/verification/{id}` | admin | identity, latest attendance and photo |
+| `DELETE /api/database/embeddings`, `DELETE /api/database/attendance`, `DELETE /api/database/events`, `POST /api/database/reset` | superadmin | destructive data operations |
+| `WS /ws/events?token=` | admin | live messages; a session token is required and a viewer is refused |
+
+The camera stream and the WebSocket accept the session token as `?token=`
+because neither an `<img>` tag nor a browser WebSocket handshake can send an
+Authorization header. A missing token, an expired session or a role below admin
+is refused before any frame or event is sent.
 
 WebSocket messages (JSON):
 ```
@@ -189,12 +211,19 @@ WebSocket messages (JSON):
 ```
 
 ### Security
-- Bind to `127.0.0.1` by default. Admin token required on every route except
-  `/api/health`, authentication setup/login, `GET /api/camera/status` and the
-  local MJPEG stream (a browser `<img>` cannot send the bearer header).
+- Bind to `127.0.0.1` by default. Every route needs a session except
+  `/api/health`, `/api/auth/status`, `/api/auth/setup`, `/api/auth/login` and
+  `GET /api/camera/status` (liveness only). A missing or expired session is
+  `401`; a valid session below the route's minimum role is `403`.
+- Three shared-credential levels: `viewer` (attendance dashboard), `admin`
+  (operational work) and `superadmin` (accounts, institute settings,
+  destructive data operations). The role is read from the database on every
+  request, so a demotion or deactivation takes effect on the next call.
+- Passwords are matched to accounts, so they must be unique; the login endpoint
+  is the only route that accepts Basic auth and it is rate limited.
 - The WebSocket handshake cannot carry an Authorization header either, so the
-  token travels as `?token=`. A missing or expired token is refused before the
-  socket is accepted (HTTP 403 / close code 1008).
+  token travels as `?token=`. A missing token, or a role below admin, is refused
+  before the socket is accepted (close code 1008).
 - Outbound dispatch never accepts a caller-supplied URL. The destination is
   fixed in `config.yaml` (`webhook.endpoint_url`), must match an entry in
   `webhook.allowed_domains` exactly, and the endpoint returns `503` while it is
@@ -202,8 +231,9 @@ WebSocket messages (JSON):
   attach their own image.
 - CORS allows only the dev UI origin (for example `http://localhost:5173`).
   The MJPEG response no longer sends a wildcard `Access-Control-Allow-Origin`.
-- Store the admin password hashed in SQLite; never in `config.yaml`. Keep
-  tokens, passwords and webhook payload values out of logs.
+- Store passwords as salted scrypt hashes in SQLite; never in `config.yaml`.
+  Session tokens are stored as SHA-256 hashes. Keep tokens, passwords and
+  webhook payload values out of logs.
 - Do not expose the API to a network until auth, HTTPS and rate limiting are in place.
 
 ### Web UI pages
@@ -212,8 +242,9 @@ WebSocket messages (JSON):
 | Monitor | `/live` | simultaneous camera wall with per-camera power and status, attendance/entry mode, decision panel, simulated turnstile, recent events |
 | Activity | `/events` | searchable decision log with mode and camera filters, score/margin/liveness detail |
 | People | `/people` | directory filters, add person with consent timestamp, guided camera or upload enrollment with camera selection, disable/delete |
-| Attendance | `/attendance` | date/search/status filters, source camera, presence and punctuality metrics, hourly and seven-day charts, CSV export |
+| Attendance | `/attendance` | date/search/status filters, source camera, presence and punctuality metrics, hourly and seven-day charts, CSV export. The only page a viewer can reach. |
 | System | `/settings` | operating mode, editable thresholds, per-camera management, local data summary, security controls, danger zone |
+| Access | `/accounts` | account list with role chips, create/reset/disable/delete, change-own-password, institute name (superadmin only) |
 
 The visual system is documented in `docs/DESIGN_SYSTEM.md`: Signal palette,
 Archivo and IBM Plex Mono self-hosted fonts, plain CSS, and a routed shell.

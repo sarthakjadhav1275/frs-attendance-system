@@ -158,17 +158,18 @@ Enforced server-side and covered by tests.
 ## 7. API surface
 
 ```
-POST   /api/auth/login            { password } -> { token, role, label, expires_in }
-POST   /api/auth/logout           revoke caller's session
-GET    /api/auth/me               { label, role }
-POST   /api/auth/change-password  { current_password, new_password }
+POST   /api/auth/setup           { password } -> first superadmin (only when no account exists)
+POST   /api/auth/login           { password } -> { token, role, label }
+POST   /api/auth/logout          revoke the caller's session
+GET    /api/auth/me              { label, role, account_id, institute }
+POST   /api/auth/change-password { current_password, new_password }
 
 GET    /api/accounts              admin+
-POST   /api/accounts              admin+
-PATCH  /api/accounts/{id}         admin+
-DELETE /api/accounts/{id}         admin+ (deactivate)
+POST   /api/accounts              admin+ (cannot create or edit a superadmin)
+PATCH  /api/accounts/{id}         admin+ (same ceiling; cannot change own role)
+DELETE /api/accounts/{id}         admin+ (same ceiling; cannot delete self)
 
-GET    /api/institute             any authenticated
+GET    /api/institute             admin+
 PATCH  /api/institute             superadmin
 ```
 
@@ -195,14 +196,19 @@ superadmin account, which keeps existing tests meaningful.
 
 ## 9. Build stages
 
-| Stage | Work | Verification |
-|---|---|---|
-| 1 | Schema, migration, account and session storage | migration test on a copy of a real database |
-| 2 | Auth core: principal, login, sessions, `require_role` | login, expiry, revocation, role-change tests |
-| 3 | Account API and self-service password change | CRUD tests, admin-ceiling test, last-superadmin test |
-| 4 | Apply roles across all routes; WS check; video token | permission matrix test over every route |
-| 5 | Web UI: password login, role-aware nav, attendance dashboard, accounts page | manual walkthrough per role |
-| 6 | Docs, routes table, README | `pytest -q`, `tsc`, `npm run build` |
+| Stage | Work | Verification | Status |
+|---|---|---|---|
+| 1 | Schema, migration, account and session storage | migration test on a copy of a real database | done |
+| 2 | Auth core: principal, login, sessions, `require_role` | login, expiry, revocation, role-change tests | done |
+| 3 | Account API and self-service password change | CRUD tests, admin-ceiling test, last-superadmin test | done |
+| 4 | Apply roles across all routes; WS check; video token | permission matrix test over every route | done |
+| 5 | Web UI: password login, role-aware nav, attendance dashboard, accounts page | manual walkthrough per role | done |
+| 6 | Docs, routes table, README | `pytest -q`, `tsc`, `npm run build` | done |
+
+Stage 5 was checked in a browser against a running backend: superadmin sees all
+six sections, admin sees the Access page without the superadmin role option or
+the institute rename, and a viewer is sent to Attendance and bounced off every
+admin URL. Logging out then signing in as each role produced no console errors.
 
 Separate track, not part of this plan: storing the best frame for `unknown` and
 denied events (evidence currently stores `allow` only).
@@ -220,8 +226,9 @@ denied events (evidence currently stores `allow` only).
 3. **No tenant isolation, by design.** Each institute is a separate install, so
    a compromise affects one institute only. Moving to shared tenancy later
    would be a schema-wide change.
-4. **Docs must be updated.** `AGENTS.md` and `docs/ARCHITECTURE.md` describe a
-   single admin; the routes table and security section need a role column.
+4. **Docs must stay in step.** `AGENTS.md` and `docs/ARCHITECTURE.md` described a
+   single admin; both now carry the role model and a role column in the routes
+   table. Keep them updated when a route's minimum role changes.
 5. **Test churn.** Existing tests write to `token_manager._tokens` directly and
    assume one admin; they need updating to the session model.
 6. **Compliance surface.** Each institute is its own data controller with its
