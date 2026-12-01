@@ -14,25 +14,25 @@ import time
 
 @pytest.fixture
 def test_config():
-    """Fixture that configures admin password for tests and cleans up test_user."""
+    """Fixture that configures the superadmin password for tests."""
     h = hash_password("test_admin_pass")
     db.set_admin_password_hash(h)
-    token_manager._tokens["admin_token"] = time.time() + 3600
     db.remove_person("test_user")
     yield _live_cfg()
     db.remove_person("test_user")
-    token_manager._tokens.pop("admin_token", None)
 
 
-def _auth():
-    """Return Authorization header with admin:test_admin_pass encoded."""
+def _basic_auth():
+    """Return a Basic Authorization header for the login endpoint."""
     return {"Authorization": "Basic " + base64.b64encode(b"admin:test_admin_pass").decode("utf-8")}
 
 
-def _bearer_auth():
-    """Return Authorization header with Bearer admin_token."""
-    token_manager._tokens["admin_token"] = time.time() + 3600
-    return {"Authorization": "Bearer admin_token"}
+def _auth():
+    """Return a Bearer header carrying a valid superadmin session token."""
+    return {"Authorization": f"Bearer {token_manager.create_token()}"}
+
+
+_bearer_auth = _auth
 
 
 def test_health_check():
@@ -44,7 +44,7 @@ def test_health_check():
 
 def test_login_success(test_config):
     """Test successful admin login with Basic auth."""
-    response = client.post("/api/auth/login", headers=_auth())
+    response = client.post("/api/auth/login", headers=_basic_auth())
     assert response.status_code == 200
     assert "token" in response.json() and response.json()["expires_in"] == 3600
 
@@ -372,8 +372,15 @@ def test_video_feed_endpoint():
     """Test /api/video returns 200 with multipart/x-mixed-replace boundary=frame."""
     # ``frames=1`` bounds the otherwise infinite MJPEG generator so the test
     # client can buffer the response instead of streaming forever.
-    response = client.get("/api/video?frames=1")
+    token = token_manager.create_token()
+    response = client.get("/api/video", params={"frames": 1, "token": token})
     assert response.status_code == 200
     assert "multipart/x-mixed-replace" in response.headers.get("content-type", "")
     assert b"--frame" in response.content
     assert b"Content-Type: image/jpeg" in response.content
+    token_manager.revoke_token(token)
+
+
+def test_video_feed_requires_token():
+    """The live feed is personal data and must not be public."""
+    assert client.get("/api/video", params={"frames": 1}).status_code == 401

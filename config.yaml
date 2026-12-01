@@ -99,6 +99,13 @@ webhook:
   max_retries: 3
   timeout_seconds: 5
 
+# --- Institute -------------------------------------------------------------
+# One installation serves exactly one institute. The name is display-only; a
+# superadmin can rename it at runtime, and this value seeds the database on
+# first start.
+institute:
+  name: "Default Institute"
+
 # --- Attendance evidence ---------------------------------------------------
 # Full-frame evidence captures everyone in view, including bystanders who have
 # not consented, so it is off by default. When enabled, one JPEG per allow

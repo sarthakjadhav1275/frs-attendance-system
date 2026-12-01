@@ -24,16 +24,18 @@ from frs.service.db import Person, Embedding, Event, Attendance
 
 @pytest.fixture(autouse=True)
 def reset_security_state():
-    """Reset throttler, token manager, and test db auth state before each test."""
+    """Reset throttler, sessions and accounts before each test."""
     throttler._failures.clear()
     throttler._lockouts.clear()
-    token_manager._tokens.clear()
+    token_manager.clear()
     with db._connect() as conn:
-        conn.execute("DELETE FROM admin_auth")
+        conn.execute("DELETE FROM session")
+        conn.execute("DELETE FROM account")
+        conn.commit()
     yield
     throttler._failures.clear()
     throttler._lockouts.clear()
-    token_manager._tokens.clear()
+    token_manager.clear()
 
 def test_t7a_default_password_rejected_on_setup():
     client = TestClient(app)
@@ -260,6 +262,7 @@ def test_t7i_websocket_requires_token():
 def test_t7i_websocket_accepts_valid_token():
     """A valid session token opens the stream and sends the initial door state."""
     client = TestClient(app)
+    db.set_admin_password_hash(hash_password("ws_test_pass"))
     token = token_manager.create_token()
     with client.websocket_connect(f"/ws/events?token={token}") as ws:
         msg = ws.receive_json()

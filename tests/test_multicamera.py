@@ -21,20 +21,19 @@ client = TestClient(app)
 
 @pytest.fixture
 def admin_auth():
-    """Configure a known admin password and return Basic auth headers."""
+    """Configure a known password and return a valid bearer token header."""
     db.set_admin_password_hash(hash_password("test_admin_pass"))
-    yield {
-        "Authorization": "Basic "
-        + base64.b64encode(b"admin:test_admin_pass").decode("utf-8")
-    }
+    token = token_manager.create_token()
+    yield {"Authorization": f"Bearer {token}"}
+    token_manager.revoke_token(token)
 
 
 @pytest.fixture
 def bearer_auth():
     """Return a valid bearer token header."""
-    token_manager._tokens["admin_token"] = time.time() + 3600
-    yield {"Authorization": "Bearer admin_token"}
-    token_manager._tokens.pop("admin_token", None)
+    token = token_manager.create_token()
+    yield {"Authorization": f"Bearer {token}"}
+    token_manager.revoke_token(token)
 
 
 def _base_config_dict() -> dict:
@@ -224,15 +223,21 @@ def test_single_camera_toggle_stays_in_standby(admin_auth):
 
 
 def test_video_feed_accepts_camera_id():
-    response = client.get("/api/video", params={"camera_id": "cam-01", "frames": 1})
+    token = token_manager.create_token()
+    response = client.get(
+        "/api/video", params={"camera_id": "cam-01", "frames": 1, "token": token}
+    )
     assert response.status_code == 200
     assert "multipart/x-mixed-replace" in response.headers["content-type"]
     assert b"--frame" in response.content
     assert b"Content-Type: image/jpeg" in response.content
 
-    unknown = client.get("/api/video", params={"camera_id": "nope", "frames": 1})
+    unknown = client.get(
+        "/api/video", params={"camera_id": "nope", "frames": 1, "token": token}
+    )
     assert unknown.status_code == 200
     assert b"--frame" in unknown.content
+    token_manager.revoke_token(token)
 
 
 def test_manual_door_unlock(admin_auth):

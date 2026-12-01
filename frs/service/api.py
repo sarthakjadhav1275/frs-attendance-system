@@ -9,6 +9,7 @@ import logging
 import hmac
 import hashlib
 import os
+import secrets
 import time
 import random
 import threading
@@ -27,16 +28,20 @@ from fastapi.background import BackgroundTasks
 from pathlib import Path
 
 from frs.config import load_config, update_config_file
-from frs.service.db import Audit, Database, Person, Embedding
+from frs.service.db import Account, Audit, Database, Person, Embedding
 from frs.core.quality import assess
 from frs.service.door import DoorController
 from frs.service.attendance import AttendanceService
 from frs.service.runner import Runner
 from frs.service.auth import (
+    AuthError,
+    Principal,
+    ROLE_RANK,
+    SessionManager,
     hash_password,
+    role_at_least,
     verify_password,
     LoginThrottler,
-    TokenManager,
     PasswordPolicyError,
 )
 
@@ -70,43 +75,131 @@ runner = Runner()
 runner_thread = threading.Thread(target=runner.run, daemon=True)
 runner_thread.start()
 
-# Security services: rate-limited login and expiring session tokens
+# Security services: rate-limited login and DB-backed sessions
 throttler = LoginThrottler(max_failures=5, lock_duration_s=60.0)
-token_manager = TokenManager(default_ttl_s=3600)
+token_manager = SessionManager(db, default_ttl_s=3600)
 
 
-# Authentication dependency
-async def verify_admin_token(request: Request) -> str:
-    """Validate admin token from Authorization header (supports Bearer or Basic with scrypt)."""
-    auth_header = request.headers.get("Authorization")
-    if not auth_header:
-        raise HTTPException(status_code=401, detail="Missing authorization header")
+# --------------------------------------------------------------- auth helpers
+def _bearer_token(request: Request) -> str:
+    """Extract a bearer token, or ``""`` when absent."""
+    header = request.headers.get("Authorization") or ""
+    if header.startswith("Bearer "):
+        return header[7:].strip()
+    return ""
 
-    if auth_header.startswith("Bearer "):
-        token = auth_header[7:].strip()
-        if token_manager.verify_token(token):
-            return token
-        raise HTTPException(status_code=401, detail="Invalid or expired admin session token")
 
-    elif auth_header.startswith("Basic "):
-        try:
-            import base64
-            decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
-            parts = decoded.split(":", 1)
-            password = parts[1] if len(parts) > 1 else parts[0]
-            stored_hash = db.get_admin_password_hash()
-            if stored_hash and verify_password(password, stored_hash):
-                return password
-        except Exception:
-            pass
-        raise HTTPException(status_code=401, detail="Invalid admin credentials")
+def get_principal(request: Request) -> Principal:
+    """Return the caller's principal, or raise 401.
 
-    raise HTTPException(status_code=401, detail="Unsupported authorization scheme")
+    The role and active flag come from the database, so a role change or
+    deactivation applies on the next request rather than at token expiry.
+    """
+    token = _bearer_token(request)
+    principal = token_manager.resolve(token) if token else None
+    if principal is None:
+        raise HTTPException(status_code=401, detail="Invalid or expired session token")
+    request.state.principal = principal
+    request.state.token = token
+    return principal
+
+
+def require_role(minimum: str):
+    """Build a dependency requiring at least ``minimum`` access level.
+
+    A valid session without permission returns 403, never 401, so the client
+    does not log the user out for a permission error.
+    """
+
+    def dependency(request: Request) -> Principal:
+        principal = get_principal(request)
+        if not principal.at_least(minimum):
+            raise HTTPException(
+                status_code=403,
+                detail=f"This action requires the {minimum} access level",
+            )
+        return principal
+
+    return dependency
+
+
+async def verify_admin_token(request: Request) -> Principal:
+    """Admin-or-above dependency, kept as the historical route guard name."""
+    return require_role("admin")(request)
+
+
+require_viewer = require_role("viewer")
+require_admin = require_role("admin")
+require_superadmin = require_role("superadmin")
 
 
 # --- Public routes ---
 
 dist_dir = Path("dist")
+
+
+def _find_account_by_password(password: str) -> Optional[Account]:
+    """Return the active account whose password matches, or ``None``.
+
+    Passwords exist only as scrypt hashes, so matching means verifying the
+    candidate against each account. Account creation enforces uniqueness, so at
+    most one account can match a given password.
+    """
+    if not password:
+        return None
+    for account in db.list_accounts(active_only=True):
+        if verify_password(password, account.password_hash):
+            return account
+    return None
+
+
+def _password_in_use(password: str) -> bool:
+    """Whether any account already uses ``password``."""
+    return _find_account_by_password(password) is not None
+
+
+def _audit(principal: Optional[Principal], action: str) -> None:
+    """Write an audit row. Never lets an audit failure break the request."""
+    actor = principal.label if principal else "anonymous"
+    try:
+        db.log_audit(
+            Audit(
+                id=0,
+                ts=datetime.now(timezone.utc).isoformat(),
+                actor=actor,
+                action=action,
+            )
+        )
+    except Exception:  # pragma: no cover - audit must not break the request
+        logger.warning("Could not write audit entry: %s", action)
+
+
+def _assert_role_manageable(principal: Principal, role: str) -> None:
+    """Raise 403 unless ``principal`` may create or assign ``role``."""
+    if principal.role == "superadmin":
+        return
+    if role not in ROLE_RANK:
+        raise HTTPException(status_code=400, detail="Unknown role")
+    if principal.role == "admin" and role in ("viewer", "admin"):
+        return
+    raise HTTPException(
+        status_code=403, detail="Only a superadmin can manage superadmin accounts"
+    )
+
+
+def _assert_can_edit_account(principal: Principal, account: Account) -> None:
+    """Raise 403 unless ``principal`` may modify ``account``."""
+    if principal.role == "superadmin":
+        return
+    if account.role == "superadmin":
+        raise HTTPException(
+            status_code=403, detail="Only a superadmin can modify a superadmin account"
+        )
+    if principal.role == "admin":
+        return
+    raise HTTPException(status_code=403, detail="Insufficient access level")
+
+
 @app.get("/")
 def index():
     """Root endpoint: serves React SPA if built, else fallback status page."""
@@ -117,37 +210,61 @@ def index():
 async def health_check():
     """Health check endpoint."""
     return {"status": "healthy"}
+
+
 @app.get("/api/auth/status")
 async def auth_status():
-    """Check if initial admin password setup has been completed."""
-    stored_hash = db.get_admin_password_hash()
+    """Report whether the first superadmin account has been created."""
+    has_accounts = bool(db.list_accounts())
     return {
-        "setup_required": stored_hash is None,
+        "setup_required": not has_accounts,
         "mode": cfg.storage.mode,
+        "institute": db.get_institute_name(),
     }
+
+
 @app.post("/api/auth/setup")
 async def auth_setup(request: Request):
-    """Initial setup endpoint: set admin password on first run."""
-    stored_hash = db.get_admin_password_hash()
-    if stored_hash is not None:
-        raise HTTPException(status_code=400, detail="Admin password has already been set.")
+    """Create the first superadmin account on a fresh installation."""
+    if db.list_accounts():
+        raise HTTPException(status_code=400, detail="An account already exists.")
 
     try:
         body = await request.json()
-        password = body.get("password")
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid JSON body")
 
+    password = body.get("password")
+    label = (body.get("label") or "Administrator").strip() or "Administrator"
     try:
-        h = hash_password(password)
-        db.set_admin_password_hash(h)
-        token = token_manager.create_token()
-        return {"message": "Admin password set successfully", "token": token, "expires_in": 3600}
+        password_hash = hash_password(password)
     except PasswordPolicyError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+    account = Account(
+        id="acct_superadmin",
+        label=label,
+        role="superadmin",
+        password_hash=password_hash,
+        active=True,
+    )
+    if not db.add_account(account):
+        raise HTTPException(status_code=400, detail="An account already exists.")
+
+    _audit(None, f"account.create:{account.label}:superadmin")
+    token = token_manager.create_session(account)
+    return {
+        "message": "Superadmin account created",
+        "token": token,
+        "role": account.role,
+        "label": account.label,
+        "expires_in": token_manager.default_ttl_s,
+    }
+
+
 @app.post("/api/auth/login")
 async def login(request: Request):
-    """Admin login endpoint with scrypt verification, login lockout, and expiring tokens."""
+    """Password-only login: the matching account determines the access level."""
     client_ip = request.client.host if request.client else "127.0.0.1"
 
     is_locked, remaining_s = throttler.is_locked(client_ip)
@@ -158,15 +275,16 @@ async def login(request: Request):
             headers={"Retry-After": str(int(remaining_s))},
         )
 
-    stored_hash = db.get_admin_password_hash()
-    if stored_hash is None:
-        raise HTTPException(status_code=403, detail="Setup required: visit /api/auth/setup to configure admin password.")
+    if not db.list_accounts():
+        raise HTTPException(
+            status_code=403,
+            detail="Setup required: create the first superadmin account at /api/auth/setup.",
+        )
 
     password = None
     auth_header = request.headers.get("Authorization")
     if auth_header and auth_header.startswith("Basic "):
         try:
-            import base64
             decoded = base64.b64decode(auth_header[6:].strip()).decode("utf-8")
             parts = decoded.split(":", 1)
             password = parts[1] if len(parts) > 1 else parts[0]
@@ -179,7 +297,8 @@ async def login(request: Request):
         except Exception:
             pass
 
-    if not password or not verify_password(password, stored_hash):
+    account = _find_account_by_password(password or "")
+    if account is None:
         locked, rem = throttler.record_failure(client_ip)
         if locked:
             raise HTTPException(
@@ -187,14 +306,252 @@ async def login(request: Request):
                 detail=f"Too many failed login attempts. Locked for {int(rem)} seconds.",
                 headers={"Retry-After": str(int(rem))},
             )
-        raise HTTPException(status_code=401, detail="Invalid admin credentials")
+        raise HTTPException(status_code=401, detail="Invalid credentials")
 
     throttler.record_success(client_ip)
-    token = token_manager.create_token(ttl_s=3600)
-    return {"token": token, "expires_in": 3600}
+    db.touch_account_login(account.id)
+    token = token_manager.create_session(account)
+    return {
+        "token": token,
+        "role": account.role,
+        "label": account.label,
+        "expires_in": token_manager.default_ttl_s,
+    }
+
+
+@app.post("/api/auth/logout")
+async def logout(request: Request, principal: Principal = Depends(require_viewer)):
+    """Revoke the caller's session."""
+    token_manager.revoke_token(getattr(request.state, "token", ""))
+    return {"message": "Logged out"}
+
+
+@app.get("/api/auth/me")
+async def whoami(principal: Principal = Depends(require_viewer)):
+    """Return the caller's label, role and institute name."""
+    return {
+        "label": principal.label,
+        "role": principal.role,
+        "account_id": principal.account_id,
+        "institute": db.get_institute_name(),
+    }
+
+
+@app.post("/api/auth/change-password")
+async def change_password(
+    request: Request, principal: Principal = Depends(require_viewer)
+):
+    """Change the caller's own password and revoke their other sessions."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    current = body.get("current_password")
+    new = body.get("new_password")
+    account = db.get_account(principal.account_id)
+    if account is None:
+        raise HTTPException(status_code=401, detail="Account no longer exists")
+    if not verify_password(current or "", account.password_hash):
+        raise HTTPException(status_code=401, detail="Current password is incorrect")
+    try:
+        new_hash = hash_password(new)
+    except PasswordPolicyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if _password_in_use(new or ""):
+        raise HTTPException(status_code=400, detail="That password is already in use")
+
+    db.set_account_password(account.id, new_hash)
+    token_manager.revoke_account_sessions(
+        account.id, keep_token=getattr(request.state, "token", None)
+    )
+    _audit(principal, f"account.change_password:{account.label}")
+    return {"message": "Password updated"}
+
+
+# --- Account management -----------------------------------------------------
+@app.get("/api/accounts", dependencies=[Depends(verify_admin_token)])
+async def list_accounts():
+    """List operator accounts, newest last. Superadmins are hidden from admins."""
+    accounts = db.list_accounts()
+    return {
+        "accounts": [
+            {
+                "id": a.id,
+                "label": a.label,
+                "role": a.role,
+                "active": a.active,
+                "created_at": a.created_at,
+                "last_login_at": a.last_login_at,
+            }
+            for a in accounts
+        ]
+    }
+
+
+@app.post("/api/accounts", dependencies=[Depends(verify_admin_token)])
+async def create_account(request: Request, principal: Principal = Depends(require_admin)):
+    """Create an operator account."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    label = (body.get("label") or "").strip()
+    role = (body.get("role") or "").strip()
+    password = body.get("password")
+
+    if not label:
+        raise HTTPException(status_code=400, detail="A label is required")
+    if role not in ROLE_RANK:
+        raise HTTPException(status_code=400, detail="Unknown role")
+    _assert_role_manageable(principal, role)
+    try:
+        password_hash = hash_password(password)
+    except PasswordPolicyError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    if _password_in_use(password or ""):
+        raise HTTPException(status_code=400, detail="That password is already in use")
+
+    account = Account(
+        id=f"acct_{secrets.token_hex(8)}",
+        label=label,
+        role=role,
+        password_hash=password_hash,
+        active=True,
+    )
+    if not db.add_account(account):
+        raise HTTPException(status_code=500, detail="Could not create account")
+
+    _audit(principal, f"account.create:{label}:{role}")
+    return {"id": account.id, "label": label, "role": role, "active": True}
+
+
+@app.patch("/api/accounts/{account_id}", dependencies=[Depends(verify_admin_token)])
+async def update_account(
+    account_id: str, request: Request, principal: Principal = Depends(require_admin)
+):
+    """Update an account's label, role, active flag or password."""
+    account = db.get_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    _assert_can_edit_account(principal, account)
+
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+
+    new_role = body.get("role")
+    if new_role is not None:
+        if new_role not in ROLE_RANK:
+            raise HTTPException(status_code=400, detail="Unknown role")
+        _assert_role_manageable(principal, new_role)
+        # Never let the last active superadmin be demoted. Checked before the
+        # self-role rule so the more serious reason is reported.
+        if (
+            account.role == "superadmin"
+            and new_role != "superadmin"
+            and account.active
+            and db.count_active_superadmins() <= 1
+        ):
+            raise HTTPException(
+                status_code=400, detail="The last active superadmin cannot be demoted"
+            )
+        if account.id == principal.account_id and new_role != account.role:
+            raise HTTPException(status_code=400, detail="You cannot change your own role")
+
+    deactivate = body.get("active") is False
+    if (
+        deactivate
+        and account.role == "superadmin"
+        and account.active
+        and db.count_active_superadmins() <= 1
+    ):
+        raise HTTPException(
+            status_code=400, detail="The last active superadmin cannot be deactivated"
+        )
+
+    new_password = body.get("password")
+    if new_password is not None:
+        try:
+            password_hash = hash_password(new_password)
+        except PasswordPolicyError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        if _password_in_use(new_password):
+            raise HTTPException(status_code=400, detail="That password is already in use")
+        db.set_account_password(account.id, password_hash)
+        token_manager.revoke_account_sessions(account.id)
+
+    db.update_account(
+        account.id,
+        label=(body.get("label") or None),
+        role=new_role,
+        active=body.get("active"),
+    )
+    if deactivate:
+        token_manager.revoke_account_sessions(account.id)
+
+    _audit(principal, f"account.update:{account.label}")
+    updated = db.get_account(account.id)
+    return {
+        "id": updated.id,
+        "label": updated.label,
+        "role": updated.role,
+        "active": updated.active,
+    }
+
+
+@app.delete("/api/accounts/{account_id}", dependencies=[Depends(verify_admin_token)])
+async def delete_account(
+    account_id: str, principal: Principal = Depends(require_admin)
+):
+    """Delete an account. The last active superadmin cannot be deleted."""
+    account = db.get_account(account_id)
+    if account is None:
+        raise HTTPException(status_code=404, detail="Account not found")
+    _assert_can_edit_account(principal, account)
+    if account.id == principal.account_id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    if (
+        account.role == "superadmin"
+        and account.active
+        and db.count_active_superadmins() <= 1
+    ):
+        raise HTTPException(
+            status_code=400, detail="The last active superadmin cannot be deleted"
+        )
+
+    db.delete_account(account.id)
+    _audit(principal, f"account.delete:{account.label}")
+    return {"message": "Account deleted"}
+
+
+# --- Institute --------------------------------------------------------------
+@app.get("/api/institute", dependencies=[Depends(verify_admin_token)])
+async def get_institute():
+    """Return this installation's institute name."""
+    return {"name": db.get_institute_name()}
+
+
+@app.patch("/api/institute", dependencies=[Depends(require_superadmin)])
+async def update_institute(request: Request, principal: Principal = Depends(require_superadmin)):
+    """Rename this installation's institute."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON body")
+    name = (body.get("name") or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="A name is required")
+    db.set_institute_name(name)
+    _audit(principal, f"institute.rename:{name}")
+    return {"name": name}
+
 
 # --- Protected routes ---
-@app.get("/api/stats", dependencies=[Depends(verify_admin_token)])
+@app.get("/api/stats", dependencies=[Depends(require_viewer)])
+
 async def get_stats():
     """Quick system metrics for the dashboard."""
     today = datetime.now().strftime("%Y-%m-%d")
@@ -601,12 +958,20 @@ async def enroll_upload(person_id: str, file: UploadFile = File(...)):
     except Exception as exc:
         logger.error("Enrollment upload failed: %s", exc)
         raise HTTPException(status_code=500, detail=str(exc))
-@app.get("/api/attendance", dependencies=[Depends(verify_admin_token)])
+@app.get("/api/attendance", dependencies=[Depends(require_viewer)])
 async def get_attendance(date: Optional[str] = Query(None)):
-    """Get attendance records, optionally filtered by date (YYYY-MM-DD)."""
+    """Get attendance records, optionally filtered by date (YYYY-MM-DD).
+
+    ``total_people`` is the number of active enrolled people, so a viewer can
+    show attendance percentages without access to the people endpoints.
+    """
     records = attendance_service.get_attendance(date)
-    return {"attendance": records}
-@app.get("/api/attendance/export.csv", dependencies=[Depends(verify_admin_token)])
+    with db._connect() as conn:
+        cursor = conn.cursor()
+        cursor.execute("SELECT COUNT(id) FROM person WHERE active = 1")
+        total_people = cursor.fetchone()[0] or 0
+    return {"attendance": records, "total_people": total_people}
+@app.get("/api/attendance/export.csv", dependencies=[Depends(require_viewer)])
 def export_attendance_csv(date: Optional[str] = Query(None)):
     """Export attendance records as CSV."""
     csv_data = attendance_service.export_csv(date)
@@ -949,8 +1314,18 @@ def video_feed(
     raw: bool = False,
     camera_id: Optional[str] = Query(None),
     frames: Optional[int] = Query(None, ge=1, le=120),
+    token: Optional[str] = Query(None),
 ):
-    """MJPEG stream for one camera. ``raw=true`` returns the unannotated frame."""
+    """MJPEG stream for one camera. Requires an admin session.
+
+    An ``<img>`` tag cannot send an Authorization header, so the session token is
+    accepted as ``?token=``. The feed is no longer public: it shows a live camera
+    view, which is personal data.
+    """
+    principal = token_manager.resolve(token or "") if token else None
+    if principal is None or not principal.at_least("admin"):
+        raise HTTPException(status_code=401, detail="A valid admin session token is required")
+
     return StreamingResponse(
         generate_frames(raw=raw, camera_id=camera_id, frames=frames),
         media_type="multipart/x-mixed-replace; boundary=frame",
@@ -964,14 +1339,15 @@ def video_feed(
 
 @app.websocket("/ws/events")
 async def websocket_events(websocket: WebSocket):
-    """Live event stream. Requires ``?token=<admin session token>``.
+    """Live event stream. Requires ``?token=<session token>``.
 
     Browsers cannot attach an Authorization header to a WebSocket handshake, so
     the bearer token is passed as a query parameter and validated before the
     socket is accepted.
     """
     token = websocket.query_params.get("token")
-    if not token or not token_manager.verify_token(token):
+    principal = token_manager.resolve(token or "") if token else None
+    if principal is None:
         await websocket.close(code=1008)  # policy violation
         return
     await websocket.accept()
@@ -1315,24 +1691,24 @@ def clear_person_embeddings(person_id: str):
     deleted = db.clear_embeddings(person_id)
     runner.gallery.remove(person_id)
     return {"message": f"Cleared {deleted} embeddings for {person_id}", "deleted": deleted}
-@app.delete("/api/database/embeddings", dependencies=[Depends(verify_admin_token)])
+@app.delete("/api/database/embeddings", dependencies=[Depends(require_superadmin)])
 def clear_all_embeddings():
     """Clear ALL face embeddings in database and in memory."""
     deleted = db.clear_embeddings()
     runner.gallery.clear()
     runner.reset_pipeline()
     return {"message": f"Cleared all {deleted} face embeddings", "deleted": deleted}
-@app.delete("/api/database/attendance", dependencies=[Depends(verify_admin_token)])
+@app.delete("/api/database/attendance", dependencies=[Depends(require_superadmin)])
 def clear_attendance_records():
     """Clear all attendance records."""
     deleted = db.clear_attendance()
     return {"message": f"Cleared {deleted} attendance records", "deleted": deleted}
-@app.delete("/api/database/events", dependencies=[Depends(verify_admin_token)])
+@app.delete("/api/database/events", dependencies=[Depends(require_superadmin)])
 def clear_event_logs():
     """Clear all event logs."""
     deleted = db.clear_events()
     return {"message": f"Cleared {deleted} event logs", "deleted": deleted}
-@app.post("/api/database/reset", dependencies=[Depends(verify_admin_token)])
+@app.post("/api/database/reset", dependencies=[Depends(require_superadmin)])
 async def reset_database(request: Request):
     """Factory reset: clear all people, embeddings, attendance, and events. Requires 'WIPE_ALL' confirmation."""
     try:

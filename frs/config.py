@@ -121,6 +121,18 @@ class StorageConfig:
 
 
 @dataclass
+class InstituteConfig:
+    """Identity of this installation.
+
+    One installation serves exactly one institute, so this is a single name used
+    for display and branding, not a security boundary. A superadmin can rename
+    it at runtime; the value here seeds the database on first start.
+    """
+
+    name: str = "Default Institute"
+
+
+@dataclass
 class WebhookConfig:
     # Exact hosts (optionally ``host:port``) that outbound dispatch may reach.
     # Matched strictly against the parsed URL host; no substring matching.
@@ -167,6 +179,7 @@ class Config:
     cameras: list[CameraSourceConfig] = field(default_factory=list)
     webhook: WebhookConfig = field(default_factory=WebhookConfig)
     evidence: EvidenceConfig = field(default_factory=EvidenceConfig)
+    institute: InstituteConfig = field(default_factory=InstituteConfig)
 
     @property
     def mode(self) -> str:
@@ -275,6 +288,7 @@ def load_config(path: Path | str = CONFIG_PATH) -> Config:
         storage=StorageConfig(**raw["storage"]),
         webhook=WebhookConfig(**raw["webhook"]) if "webhook" in raw else WebhookConfig(),
         evidence=EvidenceConfig(**raw["evidence"]) if "evidence" in raw else EvidenceConfig(),
+        institute=InstituteConfig(**raw["institute"]) if "institute" in raw else InstituteConfig(),
     )
 
 

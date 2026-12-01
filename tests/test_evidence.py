@@ -30,9 +30,9 @@ def store(tmp_path) -> EvidenceStore:
 @pytest.fixture
 def admin_auth():
     db.set_admin_password_hash(hash_password("test_admin_pass"))
-    token_manager._tokens["evidence_token"] = time.time() + 3600
-    yield {"Authorization": "Bearer evidence_token"}
-    token_manager._tokens.pop("evidence_token", None)
+    token = token_manager.create_token()
+    yield {"Authorization": f"Bearer {token}"}
+    token_manager.revoke_token(token)
 
 
 def _log_allow(person_id: str, snapshot_path: str | None) -> int:

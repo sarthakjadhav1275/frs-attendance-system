@@ -13,7 +13,42 @@ import hashlib
 import hmac
 import secrets
 import time
-from typing import Dict, List, Optional, Tuple
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+
+if TYPE_CHECKING:  # pragma: no cover - typing only, avoids a runtime import cycle
+    from frs.service.db import Account, Database
+
+
+#: Ordered access levels. A route requiring ``admin`` also admits ``superadmin``.
+ROLE_RANK: Dict[str, int] = {"viewer": 1, "admin": 2, "superadmin": 3}
+
+
+def role_at_least(role: Optional[str], minimum: str) -> bool:
+    """Return ``True`` when ``role`` meets or exceeds ``minimum``.
+
+    Unknown or missing roles always fail closed.
+    """
+    return ROLE_RANK.get(role or "", 0) >= ROLE_RANK.get(minimum, 99)
+
+
+@dataclass(frozen=True)
+class Principal:
+    """The authenticated caller behind a request."""
+
+    account_id: str
+    label: str
+    role: str
+
+    def at_least(self, minimum: str) -> bool:
+        """Whether this principal meets the required access level."""
+        return role_at_least(self.role, minimum)
+
+
+def hash_session_token(token: str) -> str:
+    """Return the SHA-256 digest stored for a session token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 class AuthError(Exception):
@@ -157,4 +192,87 @@ class TokenManager:
         expired = [t for t, exp in self._tokens.items() if now > exp]
         for t in expired:
             del self._tokens[t]
+
+
+class SessionManager:
+    """DB-backed sessions so a restart does not log everyone out.
+
+    Only a SHA-256 digest of each token is persisted. The role and ``active``
+    flag are read from the database on every request, so demoting or disabling
+    an account takes effect immediately rather than at token expiry.
+    """
+
+    def __init__(self, db: "Database", default_ttl_s: int = 3600) -> None:
+        self.db = db
+        self.default_ttl_s = default_ttl_s
+
+    def create_session(self, account: "Account", ttl_s: Optional[int] = None) -> str:
+        """Create a session for ``account`` and return the raw token."""
+        from frs.service.db import SessionRecord
+
+        self.db.purge_expired_sessions()
+        token = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires = now + timedelta(seconds=ttl_s or self.default_ttl_s)
+        self.db.create_session(
+            SessionRecord(
+                token_hash=hash_session_token(token),
+                account_id=account.id,
+                created_at=now.isoformat(),
+                expires_at=expires.isoformat(),
+            )
+        )
+        return token
+
+    def create_token(self, ttl_s: Optional[int] = None) -> str:
+        """Create a superadmin session. Test and bootstrap helper."""
+        account = self.db.get_primary_superadmin()
+        if account is None:
+            raise AuthError("No superadmin account exists")
+        return self.create_session(account, ttl_s=ttl_s)
+
+    def resolve(self, token: str) -> Optional[Principal]:
+        """Return the principal for ``token``, or ``None`` if invalid."""
+        if not token:
+            return None
+        record = self.db.get_session(hash_session_token(token))
+        if record is None:
+            return None
+        if record["expires_at"] <= datetime.now(timezone.utc).isoformat():
+            self.db.delete_session(record["token_hash"])
+            return None
+        if not record["active"]:
+            return None
+        return Principal(
+            account_id=record["account_id"],
+            label=record["label"],
+            role=record["role"],
+        )
+
+    def verify_token(self, token: str) -> bool:
+        """Whether ``token`` resolves to an active session."""
+        return self.resolve(token) is not None
+
+    def revoke_token(self, token: str) -> None:
+        """Revoke one session immediately."""
+        if token:
+            self.db.delete_session(hash_session_token(token))
+
+    def revoke_account_sessions(
+        self, account_id: str, keep_token: Optional[str] = None
+    ) -> int:
+        """Revoke every session for an account, optionally sparing one token."""
+        keep_hash = hash_session_token(keep_token) if keep_token else None
+        return self.db.delete_sessions_for_account(account_id, keep_hash)
+
+    def purge_expired(self) -> int:
+        """Delete expired sessions."""
+        return self.db.purge_expired_sessions()
+
+    def clear(self) -> None:
+        """Delete every session. Used by tests and factory reset."""
+        with self.db._connect() as conn:
+            conn.execute("DELETE FROM session")
+            conn.commit()
+
 
