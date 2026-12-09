@@ -113,7 +113,7 @@ working.
 | Cameras (`/api/cameras/*`, `/api/camera/*`) | no | yes | yes |
 | `POST /api/door/unlock` | no | yes | yes |
 | `GET /api/config`, `POST /api/config/thresholds`, `PUT /api/mode` | no | yes | yes |
-| `POST /api/share/dispatch`, `/api/webhook`, `/api/external/verification/{id}` | no | yes | yes |
+| Outbound integrations (`/api/share/dispatch`, `/api/webhook`, `/api/external/verification/{id}`) | no | no | yes |
 | `GET/POST/PATCH/DELETE /api/accounts` | no | viewer+admin roles | any role |
 | `PATCH /api/institute` | no | no | yes |
 | `DELETE /api/database/*`, `POST /api/database/reset` | no | no | yes |

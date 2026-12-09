@@ -1493,7 +1493,7 @@ def _post_with_retry(url: str, payload: dict, max_retries: int, timeout_s: int) 
     return False
 
 
-@app.post("/api/share/dispatch", dependencies=[Depends(verify_admin_token)])
+@app.post("/api/share/dispatch", dependencies=[Depends(require_superadmin)])
 async def send_verification_to_partner(
     request: Request,
     background_tasks: BackgroundTasks,
@@ -1569,7 +1569,9 @@ async def send_verification_to_partner(
         cfg.webhook.timeout_seconds,
     )
     return {"status": "queued", "message": "Attendance summary queued for dispatch"}
-@app.post("/api/webhook", dependencies=[Depends(verify_admin_token)])
+
+
+@app.post("/api/webhook", dependencies=[Depends(require_superadmin)])
 async def webhook_handler(
     request: Request,
     background_tasks: BackgroundTasks
@@ -1598,7 +1600,7 @@ async def webhook_handler(
         "message": "Webhook received",
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
-@app.get("/api/external/verification/{person_id}", dependencies=[Depends(verify_admin_token)])
+@app.get("/api/external/verification/{person_id}", dependencies=[Depends(require_superadmin)])
 def get_verification_payload(person_id: str):
     """Return one person's identity, latest attendance and photo.
 

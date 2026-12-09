@@ -191,9 +191,9 @@ also admits a superadmin.
 | `POST /api/cameras/{id}/toggle`, `POST /api/camera/toggle` | admin | start or stop a camera |
 | `GET /api/video?camera_id=&token=`, `GET /api/video_feed` | admin | MJPEG annotated stream; the token is a query parameter |
 | `POST /api/door/unlock` | admin | manual simulated unlock, audited |
-| `POST /api/share/dispatch` | admin | queue an attendance summary to the fixed partner endpoint |
-| `POST /api/webhook` | admin | inbound webhook sink; only field names are logged |
-| `GET /api/external/verification/{id}` | admin | identity, latest attendance and photo |
+| `POST /api/share/dispatch` | superadmin | queue an attendance summary to the fixed partner endpoint |
+| `POST /api/webhook` | superadmin | inbound webhook sink; only field names are logged |
+| `GET /api/external/verification/{id}` | superadmin | identity, latest attendance and photo |
 | `DELETE /api/database/embeddings`, `DELETE /api/database/attendance`, `DELETE /api/database/events`, `POST /api/database/reset` | superadmin | destructive data operations |
 | `WS /ws/events?token=` | admin | live messages; a session token is required and a viewer is refused |
 
@@ -216,9 +216,10 @@ WebSocket messages (JSON):
   `GET /api/camera/status` (liveness only). A missing or expired session is
   `401`; a valid session below the route's minimum role is `403`.
 - Three shared-credential levels: `viewer` (attendance dashboard), `admin`
-  (operational work) and `superadmin` (accounts, institute settings,
-  destructive data operations). The role is read from the database on every
-  request, so a demotion or deactivation takes effect on the next call.
+  (operational work) and `superadmin` (accounts, institute settings, outbound
+  integrations and destructive data operations). The role is read from the
+  database on every request, so a demotion or deactivation takes effect on the
+  next call.
 - Passwords are matched to accounts, so they must be unique; the login endpoint
   is the only route that accepts Basic auth and it is rate limited.
 - The WebSocket handshake cannot carry an Authorization header either, so the

@@ -186,6 +186,9 @@ MATRIX = [
     ("DELETE", "/api/database/attendance", "superadmin", False),
     ("DELETE", "/api/database/events", "superadmin", False),
     ("POST", "/api/database/reset", "superadmin", False),
+    ("POST", "/api/share/dispatch", "superadmin", False),
+    ("POST", "/api/webhook", "superadmin", False),
+    ("GET", "/api/external/verification/does-not-exist", "superadmin", False),
 ]
 
 RANK = {"viewer": 1, "admin": 2, "superadmin": 3}
