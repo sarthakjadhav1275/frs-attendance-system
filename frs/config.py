@@ -159,6 +159,8 @@ class EvidenceConfig:
     """
 
     enabled: bool = False
+    denied_enabled: bool = False
+    denied_max_tracks: int = 8
     dir: str = "data/evidence"
     retention_days: int = 7
     jpeg_quality: int = 85

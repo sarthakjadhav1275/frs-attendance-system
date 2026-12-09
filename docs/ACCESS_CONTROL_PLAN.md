@@ -210,8 +210,11 @@ six sections, admin sees the Access page without the superadmin role option or
 the institute rename, and a viewer is sent to Attendance and bounced off every
 admin URL. Logging out then signing in as each role produced no console errors.
 
-Separate track, not part of this plan: storing the best frame for `unknown` and
-denied events (evidence currently stores `allow` only).
+Implemented as a separate track after Stage 5: `evidence.denied_enabled` stores the
+best full frame seen for each `unknown` or denied track, off by default. It uses
+the same retention window, the same admin-only `GET /api/evidence/{event_id}`
+route and the same gitignored directory as allow evidence. It is a separate
+switch because a denied frame shows people who were never identified.
 
 ---
 

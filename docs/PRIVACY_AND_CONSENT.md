@@ -19,7 +19,8 @@ college or organisation before collecting data from other people.
 | Consent timestamp | proof of consent | local DB (`person`) | same |
 | Evaluation images and clips | measure accuracy and spoof tests | `data/eval/` (gitignored) | deleted after the final report, unless the person agrees to keep them |
 | Event log (time, decision, score) | attendance and audit | local DB (`event`) | until project end |
-| Snapshots (optional) | audit | `data/snapshots/` | off by default |
+| Snapshots (optional) | audit | `data/evidence/` | off by default; `evidence.retention_days` |
+| Denied/unknown snapshots (optional) | audit | `data/evidence/` | separate switch, off by default; same retention |
 
 ## 3. Security measures
 - Database and `data/` stored in an encrypted folder or encrypted at rest.

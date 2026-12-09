@@ -160,6 +160,13 @@ records its path, and the authenticated endpoint `GET /api/evidence/{event_id}`
 serves it with `Cache-Control: no-store`. Files older than
 `evidence.retention_days` are purged at startup.
 
+A second, separate switch — `evidence.denied_enabled`, also off by default —
+keeps the best frame (passed quality, then largest, sharpest and most frontal)
+seen for each denied or unknown track and writes it when that track's next event
+is logged. `evidence.denied_max_tracks` bounds how many pending frames are held
+in memory. Denied frames show people who were never identified, so treat them as
+higher-risk than allow evidence.
+
 A full frame includes everyone in view, not only the identified person. Treat it
 as the highest-risk data in the system: keep retention short, restrict access,
 and put a lawful basis and visible notice in place before enabling it. Evidence

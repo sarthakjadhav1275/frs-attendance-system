@@ -111,8 +111,16 @@ institute:
 # not consented, so it is off by default. When enabled, one JPEG per allow
 # decision is written under `dir`, deleted after `retention_days`, and served
 # only to an authenticated admin through GET /api/evidence/{event_id}.
+#
+# `denied_enabled` is a separate switch and deliberately off by default: a
+# denied or unknown frame shows people who were never identified, which is a
+# higher privacy risk than an allow frame. When on, the sharpest frame seen for
+# each track since its last deny event is kept, under the same retention and
+# the same admin-only route.
 evidence:
   enabled: false
+  denied_enabled: false
+  denied_max_tracks: 8      # bound on pending per-track best frames in memory
   dir: data/evidence
   retention_days: 7
   jpeg_quality: 85

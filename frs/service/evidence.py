@@ -1,7 +1,14 @@
 """Full-frame attendance evidence storage.
 
-Evidence frames are opt-in (``evidence.enabled``) because a full camera frame
-captures every person in view, including bystanders who have not consented.
+Evidence frames are opt-in because a full camera frame captures every person in
+view, including bystanders who have not consented.  Two independent switches
+exist:
+
+* ``evidence.enabled`` stores one frame per **allow** decision.
+* ``evidence.denied_enabled`` stores the best frame seen for a **denied** or
+  **unknown** track.  It is separate and off by default because those faces were
+  never identified, which is a higher privacy risk.
+
 Files live under ``evidence.dir`` in one folder per UTC date and are deleted
 after ``evidence.retention_days``.
 """
@@ -41,8 +48,13 @@ class EvidenceStore:
 
     @property
     def enabled(self) -> bool:
-        """Whether evidence capture is switched on."""
+        """Whether allow-decision evidence capture is switched on."""
         return bool(self.cfg.enabled)
+
+    @property
+    def denied_enabled(self) -> bool:
+        """Whether denied/unknown best-frame capture is switched on."""
+        return bool(self.cfg.denied_enabled)
 
     def save(
         self,
@@ -51,17 +63,41 @@ class EvidenceStore:
         person_id: str,
         now: Optional[datetime] = None,
     ) -> Optional[str]:
-        """Write one JPEG and return its path relative to ``root``.
-
-        Returns ``None`` when evidence is disabled or the frame is missing.
-        """
+        """Write one allow-decision frame and return its relative path."""
         if not self.enabled or frame is None:
             return None
+        return self._write(frame, camera_id, person_id, now)
 
+    def save_denied(
+        self,
+        frame: Optional[np.ndarray],
+        camera_id: str,
+        decision: str,
+        track_id: int,
+        now: Optional[datetime] = None,
+    ) -> Optional[str]:
+        """Write the best denied/unknown frame for one track.
+
+        Returns ``None`` when denied capture is disabled or the frame is
+        missing.  The filename records the decision and track, not a person,
+        because no identity was established.
+        """
+        if not self.denied_enabled or frame is None:
+            return None
+        return self._write(frame, camera_id, f"{decision}-t{track_id}", now)
+
+    def _write(
+        self,
+        frame: np.ndarray,
+        camera_id: str,
+        subject: str,
+        now: Optional[datetime] = None,
+    ) -> Optional[str]:
+        """Encode one JPEG under the current UTC day and return its path."""
         stamp = now or datetime.now(timezone.utc)
         day = stamp.strftime("%Y-%m-%d")
         name = (
-            f"{_slug(camera_id)}_{_slug(person_id)}_"
+            f"{_slug(camera_id)}_{_slug(subject)}_"
             f"{stamp.strftime('%H%M%S_%f')}.jpg"
         )
         directory = self.root / day
@@ -71,7 +107,7 @@ class EvidenceStore:
                 ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, int(self.cfg.jpeg_quality)]
             )
             if not ok:
-                logger.error("Could not encode evidence frame for %s", person_id)
+                logger.error("Could not encode evidence frame for %s", subject)
                 return None
             (directory / name).write_bytes(buf.tobytes())
         except OSError as exc:

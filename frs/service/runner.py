@@ -99,6 +99,9 @@ class CameraWorker:
         self.liveness_engine = LivenessEngine()
         self.decision_engine = DecisionEngine(manager.gallery, fps=camera.fps)
         self._last_deny_log: Dict[int, float] = {}
+        # Best (sharpest, largest, most frontal) full frame seen for each track
+        # while it is denied/unknown.  Written when its next event is logged.
+        self._best_deny_frames: Dict[int, tuple[tuple, np.ndarray]] = {}
 
         self.cap: Optional[cv2.VideoCapture] = None
         self._cap_lock = threading.Lock()
@@ -360,6 +363,47 @@ class CameraWorker:
         for track_id in list(self._last_deny_log.keys()):
             if track_id not in active_ids:
                 del self._last_deny_log[track_id]
+        for track_id in list(self._best_deny_frames.keys()):
+            if track_id not in active_ids:
+                del self._best_deny_frames[track_id]
+
+    @staticmethod
+    def _deny_frame_rank(quality: QualityReport) -> tuple:
+        """Ordering key for the best denied frame: prefer a passed, large, sharp,
+        frontal face.  Compared with ``>``, so every component points the same
+        way."""
+        return (
+            int(quality.passed),
+            int(quality.face_size_px),
+            float(quality.blur_score),
+            -abs(float(quality.yaw_deg)),
+            -abs(float(quality.pitch_deg)),
+        )
+
+    def _remember_deny_frame(
+        self, track_id: int, frame: np.ndarray, quality: QualityReport
+    ) -> None:
+        """Keep the best denied frame for a track, bounded by config."""
+        store = self.manager.evidence
+        if not store.denied_enabled:
+            return
+
+        rank = self._deny_frame_rank(quality)
+        current = self._best_deny_frames.get(track_id)
+        if current is not None and rank <= current[0]:
+            return
+
+        limit = max(1, int(store.cfg.denied_max_tracks))
+        if current is None and len(self._best_deny_frames) >= limit:
+            worst_id = min(
+                self._best_deny_frames,
+                key=lambda tid: self._best_deny_frames[tid][0],
+            )
+            if rank <= self._best_deny_frames[worst_id][0]:
+                return
+            del self._best_deny_frames[worst_id]
+
+        self._best_deny_frames[track_id] = (rank, frame.copy())
 
     def _process_frame(self, frame: np.ndarray) -> None:
         """Run detection, liveness, matching and persistence for one frame."""
@@ -418,6 +462,11 @@ class CameraWorker:
 
             assert liveness_result is not None  # quality passed, so liveness ran
             self._annotate(annotated, track, decision, liveness_result, quality_report)
+            if decision.decision.value in ("deny", "unknown"):
+                self._remember_deny_frame(track.track_id, frame, quality_report)
+            else:
+                # A track that is now allowed must not keep a stale deny frame.
+                self._best_deny_frames.pop(track.track_id, None)
             self._persist(track, decision, liveness_result, frame)
 
         self._store_frames(frame, annotated)
@@ -545,6 +594,16 @@ class CameraWorker:
                 return
             self._last_deny_log[track.track_id] = now_t
 
+            # Denied/unknown capture is a separate opt-in switch.  Prefer the
+            # best frame seen for this track; fall back to the current one.
+            pending = self._best_deny_frames.pop(track.track_id, None)
+            snapshot_path = self.manager.evidence.save_denied(
+                pending[1] if pending is not None else frame,
+                self.camera.id,
+                dec_str,
+                track.track_id,
+            )
+
             event = Event(
                 id=0,
                 ts=now_str,
@@ -554,7 +613,7 @@ class CameraWorker:
                 score=decision.score,
                 margin=decision.margin,
                 liveness=liveness_result.passive_score,
-                snapshot_path=None,
+                snapshot_path=snapshot_path,
                 camera_id=self.camera.id,
             )
             self.manager.db.log_event(event)
@@ -589,7 +648,7 @@ class Runner:
         self.attendance_service = AttendanceService(self.db)
         self.door = DoorController(on_state_change=self._on_door_state_change)
         self.evidence = EvidenceStore(self.cfg.evidence)
-        if self.evidence.enabled:
+        if self.evidence.enabled or self.evidence.denied_enabled:
             self.evidence.purge_expired()
 
         # Shared, thread-safe models and state.
