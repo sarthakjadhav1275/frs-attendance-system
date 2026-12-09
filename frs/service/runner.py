@@ -17,6 +17,7 @@ Privacy: a camera is only opened when it is explicitly started (or when its
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import platform
 import queue
@@ -51,6 +52,35 @@ def _resolve_index(index: int | str) -> int | str:
     return index
 
 
+@contextlib.contextmanager
+def _silent_cv2_probe():
+    """Mute OpenCV's C++ log while probing a device, then restore it.
+
+    Opening a missing or busy device makes OpenCV write straight to stderr
+    (``Camera index out of range``) on every attempt.  That output never passes
+    through Python's ``logging`` module, so it cannot be filtered with a logger
+    level.  The previous level is restored afterwards, leaving genuine OpenCV
+    diagnostics elsewhere untouched.
+    """
+    log_api = getattr(getattr(cv2, "utils", None), "logging", None)
+    if log_api is None:
+        yield
+        return
+    try:
+        previous = log_api.getLogLevel()
+        log_api.setLogLevel(log_api.LOG_LEVEL_SILENT)
+    except Exception:
+        yield
+        return
+    try:
+        yield
+    finally:
+        try:
+            log_api.setLogLevel(previous)
+        except Exception:
+            pass
+
+
 class CameraWorker:
     """One camera feed processed through the shared FRS models.
 
@@ -83,6 +113,7 @@ class CameraWorker:
         self._shutdown = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._consecutive_failures = 0
+        self._open_failures = 0
 
     # ------------------------------------------------------------------ state
     @property
@@ -184,27 +215,44 @@ class CameraWorker:
         cap: Optional[cv2.VideoCapture] = None
 
         try:
-            # DirectShow can throw unhandled C++ SEH on some Windows devices,
-            # so it is only attempted for local integer device indexes.
-            if platform.system() == "Windows" and isinstance(index, int):
-                try:
-                    cap = cv2.VideoCapture(index, cv2.CAP_DSHOW)
-                except Exception:
-                    cap = None
-
-            if cap is None or not cap.isOpened():
-                if cap is not None:
-                    cap.release()
-                cap = cv2.VideoCapture(index)
+            with _silent_cv2_probe():
+                if platform.system() == "Windows" and isinstance(index, int):
+                    # This build of FFMPEG has no libavdevice, so it can never
+                    # open a Windows device index; it only writes a warning on
+                    # every attempt. Try the two Windows backends and stop.
+                    for backend in (cv2.CAP_DSHOW, cv2.CAP_MSMF):
+                        try:
+                            cap = cv2.VideoCapture(index, backend)
+                        except Exception:
+                            cap = None
+                        if cap is not None and cap.isOpened():
+                            break
+                        if cap is not None:
+                            cap.release()
+                        cap = None
+                else:
+                    cap = cv2.VideoCapture(index)
         except Exception as exc:
-            logger.error("Camera %s could not be opened: %s", self.camera.id, exc)
+            self._last_error = f"Could not open camera source {self.camera.index!r}: {exc}"
             cap = None
 
         if cap is None or not cap.isOpened():
             if cap is not None:
                 cap.release()
-            self._last_error = f"Could not open camera source {self.camera.index!r}"
-            logger.warning("Camera %s: %s", self.camera.id, self._last_error)
+            if not self._last_error:
+                self._last_error = f"Could not open camera source {self.camera.index!r}"
+            # A missing or busy device is not exotic (no second webcam, phone
+            # holding the camera). Log it once, then keep the retries quiet so a
+            # standby camera cannot flood the console every camera_retry_s.
+            self._open_failures += 1
+            if self._open_failures == 1:
+                logger.warning("Camera %s: %s", self.camera.id, self._last_error)
+            else:
+                logger.debug(
+                    "Camera %s reopen attempt %s failed.",
+                    self.camera.id,
+                    self._open_failures,
+                )
             return False
 
         cap.set(cv2.CAP_PROP_FRAME_WIDTH, self.camera.width)
@@ -223,6 +271,7 @@ class CameraWorker:
             except Exception:
                 pass
         self._last_error = ""
+        self._open_failures = 0
         logger.info(
             "Camera %s (%s) opened on index %s.",
             self.camera.id,
@@ -241,6 +290,15 @@ class CameraWorker:
                     cap.release()
             except Exception:
                 pass
+        # Drop the last frame and its counters, so a camera in standby reports
+        # active=False, has_frame=False, faces=0 instead of stale numbers from
+        # the previous session.
+        with self._frame_lock:
+            self._latest_frame = None
+            self._latest_raw_frame = None
+            self._last_frame_ts = 0.0
+        self._active_tracks = 0
+        self._open_failures = 0
 
     def _read_frame(self) -> Optional[np.ndarray]:
         with self._cap_lock:
@@ -270,7 +328,10 @@ class CameraWorker:
                 continue
 
             if not self.is_active() and not self._open_capture():
-                time.sleep(retry_delay)
+                # Exponential backoff capped at 30 s: a device that is not
+                # plugged in must not cost a retry every camera_retry_s forever.
+                backoff = retry_delay * (2 ** min(max(self._open_failures - 1, 0), 4))
+                time.sleep(min(backoff, 30.0))
                 continue
 
             frame = self._read_frame()
