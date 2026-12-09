@@ -59,6 +59,16 @@ pytest -q
 npm run build
 python scripts/check_no_external.py
 ```
+Or run everything with one command: `.\verify.ps1` (tests, type check, build,
+the external-call check and a skipped-test report).
+
+Some tests skip by design. `data/sample_selfie.jpg` is a face image, and
+`AGENTS.md` forbids committing face images, so the five model and end-to-end
+tests in `test_bench.py`, `test_benchmark_models.py`, `test_benchmark_timing.py`
+and `test_e2e.py` skip until you put a **consented** photo at that path locally.
+`scripts/test_image_dispatch.py` skips until a person with an enrolled photo
+exists, or until outbound dispatch is configured. A skip is a real signal here,
+not a silent pass.
 
 ### 3. Launch System
 You can launch both backend and frontend simultaneously with:
