@@ -1,0 +1,41 @@
+FRS Source-Available Licence
+Copyright (c) 2026 Sarthak Jadhav. All rights reserved.
+
+This licence covers the source code, documentation and original assets in this
+repository ("the Software"). It is not an open-source licence.
+
+1. Permitted use
+   You may view, clone, download and run the Software for personal study,
+   teaching and non-commercial academic research, provided this licence and the
+   NOTICE file stay with any copy you keep or share.
+
+2. Commercial use requires a separate licence
+   You may not use the Software, in whole or in part, for any commercial
+   purpose. This includes selling it, bundling it with a paid product or
+   service, using it to provide a paid service, or using it in the operation of
+   a business. Contact the copyright holder for a written commercial licence.
+
+3. No redistribution of modified versions
+   You may not publish, distribute or sublicense the Software or a modified
+   version of it. Keeping a fork on a hosting platform for study is allowed
+   only while the fork stays non-commercial and keeps this licence.
+
+4. Third-party components
+   Pretrained InsightFace model weights (buffalo_l, buffalo_s) and the liveness
+   addon model are not part of this repository and are licensed by their
+   authors for non-commercial research use only. Bundled fonts and the
+   libraries used at runtime carry their own licences. See NOTICE.
+
+5. No warranty
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+   AUTHOR BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY ARISING FROM THE
+   SOFTWARE OR THE USE OF THE SOFTWARE.
+
+6. Termination
+   Any breach of these terms ends your permission to use the Software.
+
+7. No biometric data
+   This repository contains no face images, embeddings, database files or model
+   weights. Face data is collected locally, with consent, and never uploaded.

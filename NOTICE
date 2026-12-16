@@ -1,0 +1,43 @@
+FRS - third-party notices
+=========================
+
+The repository licence is in LICENSE. This file lists components that carry
+their own terms.
+
+Face-recognition models
+-----------------------
+
+InsightFace - https://github.com/deepinsight/insightface
+  Library code: MIT.
+  Pretrained models: non-commercial research use only, per their authors.
+
+  - buffalo_l / buffalo_s (SCRFD detector + ArcFace-type embedder) are
+    downloaded at runtime by the insightface package. They are not stored or
+    redistributed in this repository.
+  - The liveness addon model is expected at models/liveness.onnx, which is
+    gitignored. It is not redistributed here.
+
+See docs/PROJECT_REPORT.md and the InsightFace model card before any deployment.
+
+Fonts (SIL Open Font License 1.1)
+---------------------------------
+
+Redistributed under public/fonts/ and site/fonts/:
+
+  - Archivo - licence text: public/fonts/OFL-Archivo.txt
+  - IBM Plex Mono - licence text: public/fonts/OFL.txt
+  - Plus Jakarta Sans - OFL 1.1, copyright the Plus Jakarta Sans authors
+
+Runtime and build libraries (installed separately, not vendored here)
+---------------------------------------------------------------------
+
+  OpenCV (Apache-2.0), NumPy (BSD-3-Clause), ONNX Runtime (MIT),
+  FastAPI (MIT), Uvicorn (BSD-3-Clause), python-jose (MIT),
+  React (MIT), React Router (MIT), Vite (MIT), Lucide icons (ISC).
+
+Data
+----
+
+No benchmark, evaluation or camera data containing real faces is included.
+Every evaluation artefact that needs faces is produced locally from a
+consented dataset, and results/ is gitignored.

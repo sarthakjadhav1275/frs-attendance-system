@@ -1,5 +1,15 @@
 # FRS: Face Recognition Attendance and Entry System
 
+<p align="center">
+  <img src="assets/banners/frs-studio/minimal-hud-1920x720.png" alt="FRS — precision vision, instant decision" width="100%">
+</p>
+
+[![CI](https://github.com/sarthakjadhav1275/Face-Recognition-System/actions/workflows/ci.yml/badge.svg)](https://github.com/sarthakjadhav1275/Face-Recognition-System/actions/workflows/ci.yml)
+![Python](https://img.shields.io/badge/python-3.10%20%7C%203.11-blue)
+![React](https://img.shields.io/badge/react-18-61dafb)
+![Backend](https://img.shields.io/badge/backend-FastAPI-009688)
+[![Licence](https://img.shields.io/badge/licence-source--available%20%C2%B7%20non--commercial-orange)](LICENSE)
+
 A face recognition system built with machine learning that marks attendance and controls simulated entry, with quality gating, liveness detection, and an empirical evaluation of accuracy, spoof resistance, and latency.
 
 > **Status**: Stages 0–6 Complete · Hardening Tasks T0–T10 Verified
@@ -205,6 +215,8 @@ Measured across **500 frames** on reference CPU platform (AMD Ryzen 5 4600H, ONN
 
 ## License & Usage Restrictions
 
-- **Code**: MIT License.
-- **Models**: Pretrained InsightFace model weights (`buffalo_l`, `buffalo_s`) are for **non-commercial research and educational use only**.
+- **Code**: **source-available, non-commercial.** See [LICENSE](LICENSE). Reading, running and studying the code is allowed; commercial use requires a separate written licence. This is not an open-source licence.
+- **Models**: Pretrained InsightFace model weights (`buffalo_l`, `buffalo_s`) are for **non-commercial research and educational use only**. They are downloaded at runtime and are not redistributed in this repository.
+- **Third-party components**: see [NOTICE](NOTICE).
 - **Typography**: `Archivo` and `IBM Plex Mono` are distributed under the SIL Open Font License 1.1 (`public/fonts/OFL-Archivo.txt` and `public/fonts/OFL.txt`).
+- **No biometric data in git**: the repository contains no face images, embeddings, database files or model weights; `data/`, `models/` and `results/` are gitignored.
