@@ -106,6 +106,9 @@ class OperationConfig:
     enroll_prompt_interval_s: float
     camera_retry_s: float = 2.0
     deny_log_interval_s: float = 3.0
+    # Mean absolute difference between adjacent grey pixels.  A normal scene is
+    # locally smooth (single digits); a stale or corrupt capture buffer is not.
+    noise_frame_threshold: float = 30.0
 
 
 @dataclass

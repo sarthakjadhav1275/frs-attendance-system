@@ -118,6 +118,17 @@ Camera feeds can be started independently from Monitor or System, or through
 `POST /api/cameras/{id}/toggle`. A missing device index is reported per camera
 and retried without stopping the other feeds.
 
+Two Windows capture quirks are handled in `frs/service/runner.py`:
+
+- Device open and release are serialised process-wide. Opening two cameras at
+  the same moment makes OpenCV's MSMF backend hand back frames from the wrong
+  device, or uninitialised noise, while `read()` still reports success.
+- A frame whose adjacent-pixel difference exceeds
+  `operation.noise_frame_threshold` (default `30.0`) is treated as a failed read,
+  so the worker reconnects instead of running the detector on gutter noise. A
+  healthy indoor scene scores single digits; the threshold is configurable
+  because it depends on lighting.
+
 ### 5. Authentication and Outbound Dispatch
 
 Set the owner password through `POST /api/auth/setup` (or the login screen) on

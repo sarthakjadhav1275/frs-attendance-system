@@ -149,6 +149,27 @@ def assess(
     )
 
 
+def frame_noise_score(frame_bgr: np.ndarray) -> float:
+    """Mean absolute difference between adjacent grey pixels (0-255 scale).
+
+    Real scenes are locally smooth, so a healthy frame scores in the single
+    digits.  A stale or corrupt capture buffer (for example after a device is
+    re-enumerated) returns colourful noise with ``read()`` still reporting
+    success; that scores far higher.
+    """
+    if frame_bgr is None or frame_bgr.size == 0:
+        return 0.0
+    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    if gray.shape[1] < 2:
+        return 0.0
+    return float(np.abs(np.diff(gray.astype(np.int16), axis=1)).mean())
+
+
+def is_noise_frame(frame_bgr: np.ndarray, threshold: float) -> bool:
+    """True when the frame looks like sensor noise rather than a scene."""
+    return frame_noise_score(frame_bgr) >= float(threshold)
+
+
 if __name__ == "__main__":
     # Quick test
     from frs.core.detect import Detector

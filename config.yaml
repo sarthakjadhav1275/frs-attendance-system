@@ -75,6 +75,10 @@ operation:
   enroll_prompt_interval_s: 2  # how often to re-issue a guided prompt
   camera_retry_s: 2        # delay before retrying an unavailable camera
   deny_log_interval_s: 3   # per-track minimum gap between deny/unknown events
+  # Reject a frame whose adjacent-pixel difference is this high: a stale or
+  # corrupt capture buffer returns colourful noise with read()==True.  Clean
+  # scenes measured 1-5 on this hardware; uniform noise scores far above 30.
+  noise_frame_threshold: 30.0
 
 # --- Storage / security ----------------------------------------------------
 storage:

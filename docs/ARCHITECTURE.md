@@ -54,6 +54,7 @@ All in `frs/core` unless noted. Embeddings are `float32[512]`, L2-normalised.
 | `liveness_threshold` | passive score cutoff | calibrate (E5) |
 | `challenge_timeout_s` | time allowed for blink or turn | tune manually |
 | `cooldown_s` | duplicate suppression | tune manually |
+| `noise_frame_threshold` | adjacent-pixel difference above which a frame is treated as corrupt and the camera reopens | operator (default 30; depends on lighting) |
 | `door_open_s` | simulated unlock duration | tune manually |
 | `webhook.endpoint_url` | fixed outbound dispatch destination; empty disables dispatch | operator |
 | `webhook.allowed_domains` | exact hosts dispatch may reach | operator |

@@ -35,7 +35,7 @@ from frs.core.detect import Detector
 from frs.core.embed import Embedder
 from frs.core.liveness import LivenessEngine, LivenessResult
 from frs.core.match import Gallery
-from frs.core.quality import QualityReport, assess
+from frs.core.quality import QualityReport, assess, is_noise_frame
 from frs.core.tracker import Track, Tracker
 from frs.service.attendance import AttendanceService
 from frs.service.db import Audit, Database, Event
@@ -50,6 +50,14 @@ def _resolve_index(index: int | str) -> int | str:
     if isinstance(index, str) and index.isdigit():
         return int(index)
     return index
+
+
+# Opening or releasing two Windows capture devices at the same time makes the
+# MSMF backend hand back frames from the wrong device or uninitialised noise,
+# even though ``read()`` keeps returning success.  Observed when both cameras
+# were powered on within a few milliseconds.  Device handovers are therefore
+# serialised process-wide; reading frames stays concurrent.
+_DEVICE_OPEN_LOCK = threading.Lock()
 
 
 @contextlib.contextmanager
@@ -89,6 +97,9 @@ class CameraWorker:
     by the worker thread itself, which keeps capture calls off the API thread.
     """
 
+    # Shown per camera in the UI while the device returns corrupt frames.
+    NOISE_ERROR = "Corrupt frame (sensor noise); reconnecting"
+
     def __init__(self, manager: "Runner", camera: CameraSourceConfig) -> None:
         self.manager = manager
         self.camera = camera
@@ -117,6 +128,7 @@ class CameraWorker:
         self._thread: Optional[threading.Thread] = None
         self._consecutive_failures = 0
         self._open_failures = 0
+        self._stall_logged = False
 
     # ------------------------------------------------------------------ state
     @property
@@ -218,7 +230,7 @@ class CameraWorker:
         cap: Optional[cv2.VideoCapture] = None
 
         try:
-            with _silent_cv2_probe():
+            with _DEVICE_OPEN_LOCK, _silent_cv2_probe():
                 if platform.system() == "Windows" and isinstance(index, int):
                     # This build of FFMPEG has no libavdevice, so it can never
                     # open a Windows device index; it only writes a warning on
@@ -270,7 +282,8 @@ class CameraWorker:
             self.cap = cap
         if old is not None:
             try:
-                old.release()
+                with _DEVICE_OPEN_LOCK:
+                    old.release()
             except Exception:
                 pass
         self._last_error = ""
@@ -289,8 +302,9 @@ class CameraWorker:
             self.cap = None
         if cap is not None:
             try:
-                if cap.isOpened():
-                    cap.release()
+                with _DEVICE_OPEN_LOCK:
+                    if cap.isOpened():
+                        cap.release()
             except Exception:
                 pass
         # Drop the last frame and its counters, so a camera in standby reports
@@ -315,6 +329,18 @@ class CameraWorker:
                 return None
         if not ok or frame is None:
             return None
+        # A re-enumerated or stale device can return uninitialised noise while
+        # still reporting a successful read.  Treat it as a failed read so the
+        # loop releases the handle and reopens instead of running the detector
+        # on garbage.
+        threshold = float(self.manager.cfg.operation.noise_frame_threshold)
+        if threshold > 0 and is_noise_frame(frame, threshold):
+            self._last_error = self.NOISE_ERROR
+            return None
+        # The device recovered without a reopen: drop the stale warning so the
+        # UI does not keep saying "reconnecting" on a healthy feed.
+        if self._last_error == self.NOISE_ERROR:
+            self._last_error = ""
         return frame
 
     # ------------------------------------------------------------------- loop
@@ -341,15 +367,23 @@ class CameraWorker:
             if frame is None:
                 self._consecutive_failures += 1
                 if self._consecutive_failures >= stall_limit:
-                    logger.warning(
-                        "Camera %s read stalled; reconnecting.", self.camera.id
-                    )
+                    if not self._stall_logged:
+                        logger.warning(
+                            "Camera %s read stalled; reconnecting.", self.camera.id
+                        )
+                        self._stall_logged = True
+                    else:
+                        logger.debug(
+                            "Camera %s still has no usable frames; reconnecting.",
+                            self.camera.id,
+                        )
                     self._consecutive_failures = 0
                     self._release_capture()
                 time.sleep(0.05)
                 continue
 
             self._consecutive_failures = 0
+            self._stall_logged = False
             try:
                 self._process_frame(frame)
             except Exception:

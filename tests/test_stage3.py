@@ -142,6 +142,11 @@ def test_decision_cooldown_and_reset():
     d6 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)
     assert d6.decision == DecisionType.COOLDOWN
     assert d6.person_id == "alice"
+    # The cooldown must keep the score that earned the match, otherwise the
+    # overlay announces a verified person with a similarity of 0.00.
+    assert d6.score == pytest.approx(d5.score)
+    assert d6.score > 0.5
+    assert d6.margin == pytest.approx(d5.margin)
 
     # Frame 7: in COOLDOWN
     d7 = engine.process(1, face, qr, 0.9, frame, lambda f, b: emb_alice)

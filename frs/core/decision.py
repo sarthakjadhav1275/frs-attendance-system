@@ -54,6 +54,10 @@ class TrackState:
     decided_person: Optional[str] = None
     decided_at: int = 0
     cooldown_frames: int = 0
+    # Carried forward so the overlay can show the match that earned the
+    # cooldown instead of the Decision default score of 0.0.
+    decided_score: float = 0.0
+    decided_margin: float = 0.0
 
 
 class DecisionEngine:
@@ -105,12 +109,16 @@ class DecisionEngine:
                 return Decision(
                     decision=DecisionType.COOLDOWN,
                     person_id=track.decided_person,
+                    score=track.decided_score,
+                    margin=track.decided_margin,
                     reason=f"cooldown ({track.cooldown_frames} frames left)",
                 )
             else:
                 # Cooldown period completed! Reset track state cleanly to GATING
                 track.stage = "GATING"
                 track.decided_person = None
+                track.decided_score = 0.0
+                track.decided_margin = 0.0
                 track.match_history.clear()
                 track.quality_history.clear()
                 track.liveness_scores.clear()
@@ -217,6 +225,8 @@ class DecisionEngine:
             margin >= thresh.margin_delta):
 
             track.decided_person = best_person
+            track.decided_score = avg_score
+            track.decided_margin = margin
             track.stage = "COOLDOWN"
             track.cooldown_frames = max(1, int(self.cfg.operation.cooldown_s * self.fps))
             return Decision(
