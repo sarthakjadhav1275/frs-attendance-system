@@ -322,7 +322,7 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
     - Pair-level genuine/impostor scoring split by same-session vs cross-session (`frs/eval/scores.py`).
     - Verification metrics: d-prime formula $(mu_g - mu_i) / \sqrt{(sd_g^2 + sd_i^2) / 2}$, bootstrap 95% CI, ROC/DET curves, and EER (`frs/eval/roc.py`).
     - Open-set identification evaluation across gallery sizes $N \in [10, 20, 30, 50]$ with FNIR, FPIR vs N sweep and safe proposal generator to `proposed_thresholds.yaml` (`frs/eval/ident_eval.py`).
-  - Strict compliance with Ground Rule 1: No synthetic or fake volunteer scores invented to draw unverified curves. Thresholds in `config.yaml` remain default prototype baselines ($\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \text{margin}_\delta=0.05$).
+  - Strict compliance with Ground Rule 1: No synthetic or fake volunteer scores invented to draw unverified curves. At the time of this run, `config.yaml` used the default prototype baselines ($\tau_{\text{attend}}=0.35, \tau_{\text{entry}}=0.50, \text{margin}_\delta=0.05$).
 
 > **Current deployment note (November 2026):** `config.yaml` now uses
 > $\tau_{\text{attendance}}=0.55$, $\tau_{\text{entry}}=0.65$ and
@@ -401,7 +401,7 @@ Raw artifact: `results/bench/20261101_164308/benchmark_table.csv` and `summary.j
 2. **GPU Deployment**:
    - `buffalo_l` is only recommended where an operational CUDA/TensorRT runtime is validated and measured to meet the $\le 1.5$ s admission decision target.
 3. **Thresholding & Margin**:
-   - The decision margin parameter is strictly standardized as `margin_delta` ($\delta = 0.05$) in `config.yaml`.
+   - The decision margin parameter is strictly standardized as `margin_delta` ($\delta = 0.10$ in the current `config.yaml`; it was $0.05$ at the time of the original calibration run) and applies to both attendance and entry decisions.
    - Separation is quantified via $d'$ rather than raw gap once multi-session evaluation data is captured.
 
 

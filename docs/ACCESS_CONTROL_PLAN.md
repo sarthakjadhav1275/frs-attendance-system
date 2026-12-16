@@ -33,7 +33,7 @@ one.
 | Role | Can do |
 |---|---|
 | `viewer` | Read the attendance dashboard: table, percentages, first in, last seen, hours present. Nothing else. |
-| `admin` | Everything operational: people, enrolment, attendance, events, evidence, cameras, door, thresholds, mode, and creating viewer/admin accounts. |
+| `admin` | Everything operational: people, enrolment, attendance, events, evidence, cameras, door, thresholds, mode, reading the audit trail, and creating viewer/admin accounts. |
 | `superadmin` | Everything an admin can do, plus superadmin accounts, destructive database operations and outbound integrations. |
 
 Role rank is ordered (`viewer < admin < superadmin`), so a route requiring
@@ -109,6 +109,7 @@ working.
 | `POST/PATCH/DELETE /api/people` | no | yes | yes |
 | Enrolment (`/api/enroll/*`) | no | yes | yes |
 | `GET /api/events`, `/api/evidence/{id}` | no | yes | yes |
+| `GET /api/audit` | no | yes | yes |
 | `GET /api/embeddings/audit`, `/api/people/{id}/embeddings` | no | yes | yes |
 | Cameras (`/api/cameras/*`, `/api/camera/*`) | no | yes | yes |
 | `POST /api/door/unlock` | no | yes | yes |

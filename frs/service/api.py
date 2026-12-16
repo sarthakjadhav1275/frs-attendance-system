@@ -693,7 +693,7 @@ async def audit_embeddings():
             "cross_similarities": cross_similarities,
         }
 @app.post("/api/people", dependencies=[Depends(verify_admin_token)])
-def add_person(person: dict):
+def add_person(person: dict, principal: Principal = Depends(get_principal)):
     """Add a new person."""
     if "id" not in person or "name" not in person:
         raise HTTPException(status_code=400, detail="Fields 'id' and 'name' are required")
@@ -706,6 +706,7 @@ def add_person(person: dict):
         active=bool(person.get("active", True)),
     )
     if db.add_person(new_person):
+        _audit(principal, f"person.create:{new_person.id}")
         return {"message": "Person added successfully", "id": new_person.id}
     raise HTTPException(status_code=400, detail="Person already exists")
 @app.get("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
@@ -722,7 +723,7 @@ def get_person(person_id: str):
         }
     raise HTTPException(status_code=404, detail="Person not found")
 @app.patch("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
-def update_person(person_id: str, updates: dict):
+def update_person(person_id: str, updates: dict, principal: Principal = Depends(get_principal)):
     """Update or disable a person."""
     person = db.get_person(person_id)
     if not person:
@@ -740,9 +741,10 @@ def update_person(person_id: str, updates: dict):
         )
         conn.commit()
 
+    _audit(principal, f"person.update:{person_id}:active={int(bool(new_active))}")
     return {"message": "Person updated successfully", "id": person_id}
 @app.delete("/api/people/{person_id}", dependencies=[Depends(verify_admin_token)])
-async def remove_person(person_id: str):
+async def remove_person(person_id: str, principal: Principal = Depends(get_principal)):
     """Remove a person and their data."""
     person = db.get_person(person_id)
     if not person:
@@ -756,6 +758,7 @@ async def remove_person(person_id: str):
                     t.stage = "GATING"
                     t.decided_person = None
                     t.match_history.clear()
+        _audit(principal, f"person.delete:{person_id}")
         return {"message": "Person removed successfully", "id": person_id}
     raise HTTPException(status_code=500, detail="Failed to remove person")
 @app.post("/api/enroll/{person_id}/start", dependencies=[Depends(verify_admin_token)])
@@ -1028,6 +1031,50 @@ async def get_events(
     return {"events": events}
 
 
+@app.get("/api/audit", dependencies=[Depends(require_role("admin"))])
+def get_audit_log(
+    actor: Optional[str] = None,
+    action: Optional[str] = None,
+    include_access: bool = False,
+    limit: int = 200,
+    offset: int = 0,
+):
+    """Return the security audit trail, newest first.
+
+    Entries carry the account label, never a person: accounts are shared per
+    access level, so the label is the strongest attribution the system has.
+    ``action`` filters by prefix (``account.`` selects every account change).
+    The runner also records one ``allow_access_*`` row per released door; those
+    are hidden unless ``include_access`` is set, because Activity already shows
+    every decision.
+    """
+    limit = max(1, min(limit, 500))
+    offset = max(offset, 0)
+    entries, total = db.list_audit(
+        limit=limit,
+        offset=offset,
+        actor=actor,
+        action=action,
+        exclude_action_prefix=None if include_access else "allow_access",
+    )
+    with db._connect() as conn:
+        actors = [
+            row["actor"]
+            for row in conn.execute("SELECT DISTINCT actor FROM audit ORDER BY actor")
+        ]
+    return {
+        "entries": [
+            {"id": e.id, "ts": e.ts, "actor": e.actor, "action": e.action}
+            for e in entries
+        ],
+        "actors": actors,
+        "total": total,
+        "limit": limit,
+        "offset": offset,
+        "include_access": include_access,
+    }
+
+
 @app.get("/api/evidence/{event_id}", dependencies=[Depends(verify_admin_token)])
 def get_evidence(event_id: int):
     """Return the full camera frame stored for an attendance event.
@@ -1060,13 +1107,18 @@ async def get_mode():
     """Get current operating mode (attendance or entry)."""
     return {"mode": cfg.storage.mode}
 @app.put("/api/mode", dependencies=[Depends(verify_admin_token)])
-async def set_mode(payload: Optional[dict] = Body(default=None), mode: Optional[str] = None):
+async def set_mode(
+    payload: Optional[dict] = Body(default=None),
+    mode: Optional[str] = None,
+    principal: Principal = Depends(get_principal),
+):
     """Set operating mode (attendance or entry). Accepts JSON body or query param."""
     target_mode = (payload.get("mode") if payload else None) or mode
     if target_mode not in ["attendance", "entry"]:
         raise HTTPException(status_code=400, detail="Invalid mode. Must be 'attendance' or 'entry'")
     cfg.storage.mode = target_mode
     runner.update_config(cfg)
+    _audit(principal, f"mode.change:{target_mode}")
     return {"message": "Mode set successfully", "mode": target_mode}
 @app.get("/api/config", dependencies=[Depends(verify_admin_token)])
 async def get_config():
@@ -1081,7 +1133,7 @@ async def get_config():
         "camera_index": cfg.camera.index,
     }
 @app.post("/api/config/thresholds", dependencies=[Depends(verify_admin_token)])
-async def update_thresholds(payload: dict = Body(...)):
+async def update_thresholds(payload: dict = Body(...), principal: Principal = Depends(get_principal)):
     """Update recognition thresholds and anti-spoofing cutoff."""
     global cfg
     updates = {"thresholds": {}}
@@ -1112,6 +1164,7 @@ async def update_thresholds(payload: dict = Body(...)):
 
     cfg = update_config_file(updates)
     runner.update_config(cfg)
+    _audit(principal, f"config.thresholds:{json.dumps(payload, sort_keys=True)}")
 
     return {
         "success": True,
@@ -1244,17 +1297,10 @@ def toggle_camera(payload: Optional[dict] = Body(default=None)):
         ),
     }
 @app.post("/api/door/unlock", dependencies=[Depends(verify_admin_token)])
-def manual_door_unlock():
+def manual_door_unlock(principal: Principal = Depends(get_principal)):
     """Manually release the simulated turnstile (admin action, audited)."""
     runner.door.unlock()
-    db.log_audit(
-        Audit(
-            id=0,
-            ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-            actor="admin",
-            action="manual_door_unlock",
-        )
-    )
+    _audit(principal, "door.unlock:manual")
     return {"state": runner.door.state, "message": "Simulated turnstile released"}
 def _placeholder_jpeg(title: str, subtitle: str) -> bytes:
     """Render a 640x480 standby card as JPEG bytes."""
@@ -1690,30 +1736,34 @@ def get_person_embeddings(person_id: str):
             "similarity_matrix": intra_sims,
         }
 @app.delete("/api/people/{person_id}/embeddings", dependencies=[Depends(verify_admin_token)])
-def clear_person_embeddings(person_id: str):
+def clear_person_embeddings(person_id: str, principal: Principal = Depends(get_principal)):
     """Clear face embeddings for a specific person."""
     deleted = db.clear_embeddings(person_id)
     runner.gallery.remove(person_id)
+    _audit(principal, f"person.embeddings.clear:{person_id}:{deleted}")
     return {"message": f"Cleared {deleted} embeddings for {person_id}", "deleted": deleted}
 @app.delete("/api/database/embeddings", dependencies=[Depends(require_superadmin)])
-def clear_all_embeddings():
+def clear_all_embeddings(principal: Principal = Depends(get_principal)):
     """Clear ALL face embeddings in database and in memory."""
     deleted = db.clear_embeddings()
     runner.gallery.clear()
     runner.reset_pipeline()
+    _audit(principal, f"database.embeddings.clear:{deleted}")
     return {"message": f"Cleared all {deleted} face embeddings", "deleted": deleted}
 @app.delete("/api/database/attendance", dependencies=[Depends(require_superadmin)])
-def clear_attendance_records():
+def clear_attendance_records(principal: Principal = Depends(get_principal)):
     """Clear all attendance records."""
     deleted = db.clear_attendance()
+    _audit(principal, f"database.attendance.clear:{deleted}")
     return {"message": f"Cleared {deleted} attendance records", "deleted": deleted}
 @app.delete("/api/database/events", dependencies=[Depends(require_superadmin)])
-def clear_event_logs():
+def clear_event_logs(principal: Principal = Depends(get_principal)):
     """Clear all event logs."""
     deleted = db.clear_events()
+    _audit(principal, f"database.events.clear:{deleted}")
     return {"message": f"Cleared {deleted} event logs", "deleted": deleted}
 @app.post("/api/database/reset", dependencies=[Depends(require_superadmin)])
-async def reset_database(request: Request):
+async def reset_database(request: Request, principal: Principal = Depends(get_principal)):
     """Factory reset: clear all people, embeddings, attendance, and events. Requires 'WIPE_ALL' confirmation."""
     try:
         body = await request.json()
@@ -1725,6 +1775,9 @@ async def reset_database(request: Request):
     db.reset_all()
     runner.gallery.clear()
     runner.reset_pipeline()
+    # reset_all() clears the audit table too, so this entry is written last and
+    # survives as the only record that the wipe happened.
+    _audit(principal, "database.reset:WIPE_ALL")
     return {"message": "Factory reset complete: all records cleared"}
 # --- SPA static files & client-side routing ---
 if (dist_dir / "assets").exists():

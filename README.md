@@ -18,6 +18,7 @@ A face recognition system built with machine learning that marks attendance and 
 - **Simulated Turnstile & Exit Safety**: Monitor panel shows relay state with visual auto-relocking; physical emergency exit remains completely independent of software.
 - **Web UI**: Responsive React 18 + Vite 5 + TypeScript dashboard using the custom Signal design system (plain CSS, local Archivo and IBM Plex Mono fonts). Navigation and pages follow the signed-in access level.
 - **Role-Based Access**: Shared-credential accounts at `viewer` (attendance dashboard), `admin` (operations) and `superadmin` (accounts, institute settings, destructive data operations), with sessions persisted in SQLite. Enforced on the backend, not just hidden in the UI.
+- **Audit Trail**: Account, threshold, person, embedding and destructive database actions are recorded with the shared account label and readable at `/audit` (admin and above), with account and action filters.
 - **FastAPI Backend**: REST, WebSocket live events (`/ws/events`), per-camera MJPEG video feeds (`/api/video?camera_id=`), and camera management endpoints.
 
 > The thresholds above are current deployment settings. The historical E2

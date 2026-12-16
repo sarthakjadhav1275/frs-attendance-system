@@ -9,6 +9,7 @@ import Attendance from "./pages/Attendance";
 import Events from "./pages/Events";
 import Settings from "./pages/Settings";
 import Accounts from "./pages/Accounts";
+import Audit from "./pages/Audit";
 import { Role } from "./api/client";
 
 function PrivateRoute({ children }: { children: React.ReactNode }) {
@@ -91,6 +92,14 @@ function App() {
               element={
                 <RoleRoute minimum="admin">
                   <Accounts />
+                </RoleRoute>
+              }
+            />
+            <Route
+              path="/audit"
+              element={
+                <RoleRoute minimum="admin">
+                  <Audit />
                 </RoleRoute>
               }
             />

@@ -12,6 +12,7 @@ import {
   Sliders,
   Users,
   Camera,
+  FileClock,
   X,
 } from "lucide-react";
 
@@ -36,6 +37,7 @@ const navItems: NavItem[] = [
   },
   { to: "/settings", label: "System", index: "05", icon: Sliders, minimum: "admin" },
   { to: "/accounts", label: "Access", index: "06", icon: ShieldCheck, minimum: "admin" },
+  { to: "/audit", label: "Audit", index: "07", icon: FileClock, minimum: "admin" },
 ];
 
 const ROLE_LABEL: Record<Role, string> = {

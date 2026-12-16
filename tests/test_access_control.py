@@ -169,6 +169,7 @@ MATRIX = [
     ("GET", "/api/people", "admin", True),
     ("GET", "/api/people/does-not-exist", "admin", True),
     ("GET", "/api/events", "admin", True),
+    ("GET", "/api/audit", "admin", True),
     ("GET", "/api/config", "admin", True),
     ("GET", "/api/mode", "admin", True),
     ("GET", "/api/cameras", "admin", True),

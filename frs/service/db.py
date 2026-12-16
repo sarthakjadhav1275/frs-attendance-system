@@ -670,6 +670,47 @@ class Database:
                 logger.error(f"Error logging audit: {e}")
                 return False
 
+    def list_audit(
+        self,
+        limit: int = 200,
+        offset: int = 0,
+        actor: Optional[str] = None,
+        action: Optional[str] = None,
+        exclude_action_prefix: Optional[str] = None,
+    ) -> Tuple[List[Audit], int]:
+        """Return audit rows newest first, plus the total number of matches.
+
+        ``actor`` matches exactly, because it is an account label.
+        ``action`` matches as a prefix, so ``account.`` selects every account
+        change without the operator having to know the exact verb.
+        ``exclude_action_prefix`` hides one family of actions, used to keep the
+        runner's per-grant door rows out of the administrative view.
+        """
+        conditions: List[str] = []
+        params: List[Any] = []
+        if actor:
+            conditions.append("actor = ?")
+            params.append(actor)
+        if action:
+            conditions.append("action LIKE ?")
+            params.append(f"{action}%")
+        if exclude_action_prefix:
+            conditions.append("action NOT LIKE ?")
+            params.append(f"{exclude_action_prefix}%")
+        where = f" WHERE {' AND '.join(conditions)}" if conditions else ""
+
+        with self._connect() as conn:
+            cursor = conn.cursor()
+            total = cursor.execute(
+                f"SELECT COUNT(*) FROM audit{where}", params
+            ).fetchone()[0]
+            rows = cursor.execute(
+                f"SELECT id, ts, actor, action FROM audit{where} "
+                "ORDER BY id DESC LIMIT ? OFFSET ?",
+                [*params, limit, offset],
+            ).fetchall()
+
+        return [Audit(**dict(row)) for row in rows], int(total)
 
     def clear_embeddings(self, person_id: Optional[str] = None) -> int:
         """Clear face embeddings for a specific person or all people."""

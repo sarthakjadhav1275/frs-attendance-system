@@ -86,6 +86,13 @@ credential's name ("Front desk"), not a person: the audit log records the
 account, not a human. `session.token_hash` is the SHA-256 of the bearer token,
 so a database copy does not leak usable sessions.
 
+Audit rows are written for account create/update/delete/password changes,
+institute renames, mode and threshold changes, person create/update/delete,
+embedding clears, manual door unlock and destructive data operations. Camera
+toggles are not audited: they are frequent, reversible and already visible in
+the live status. `GET /api/audit` exposes the trail to admin and above, and
+`action` filters by prefix so `account.` returns every account change.
+
 ## 6. Entry-mode rules
 - Evaluate the largest face only; log possible tailgating if another face is close.
 - Unknown, uncertain or non-live faces are denied and logged.
@@ -191,6 +198,7 @@ also admits a superadmin.
 | `PATCH /api/people/{id}`, `DELETE /api/people/{id}` | admin | disable; delete person and data |
 | `POST /api/enroll/{id}/start`, `POST /api/enroll/{id}/cancel`, `POST /api/enroll/{id}/snap`, `POST /api/enroll/{id}/upload` | admin | guided enrollment |
 | `GET /api/events?...` | admin | event log with camera labels and `evidence_url` |
+| `GET /api/audit?actor=&action=&include_access=&limit=&offset=` | admin | audit trail, newest first; `action` matches by prefix; door grants are hidden unless `include_access` |
 | `GET /api/evidence/{event_id}` | admin | stored full camera frame, `no-store` |
 | `GET /api/mode`, `PUT /api/mode` | admin | attendance or entry |
 | `GET /api/config`, `POST /api/config/thresholds` | admin | thresholds |

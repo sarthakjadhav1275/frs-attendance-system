@@ -67,6 +67,13 @@ export interface CameraStatus {
   last_error: string;
 }
 
+export interface AuditEntry {
+  id: number;
+  ts: string;
+  actor: string;
+  action: string;
+}
+
 export interface EnrollResult {
   success: boolean;
   person_id: string;
@@ -298,6 +305,24 @@ class ApiClient {
 
   async getEvents(params?: { mode?: string; decision?: string; camera_id?: string }) {
     const res = await this.client.get("/events", { params });
+    return res.data;
+  }
+
+  async listAudit(params?: {
+    actor?: string;
+    action?: string;
+    include_access?: boolean;
+    limit?: number;
+    offset?: number;
+  }): Promise<{
+    entries: AuditEntry[];
+    actors: string[];
+    total: number;
+    limit: number;
+    offset: number;
+    include_access: boolean;
+  }> {
+    const res = await this.client.get("/audit", { params });
     return res.data;
   }
 
