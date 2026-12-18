@@ -49,8 +49,13 @@ Run from the repo root:
 ```powershell
 rg -n -i "commercial|enterprise|production-ready|sell|selling|pricing|paid|deploy to customers" README.md site src NOTICE
 rg -n -i "liveness|anti-spoof|spoof-proof|replay-proof|certified|tamper-proof|100% secure" README.md site src docs --glob "!docs/results.md"
-git ls-files | rg -i "\.(db|sqlite3?|npz|onnx|jpg|jpeg|png|mp4|avi)$"
+git ls-files | rg --crlf -i "\.(db|sqlite3?|npz|onnx|jpe?g|mp4|avi)$"
+git ls-files | rg --crlf "^(data|models|results)/"
 ```
+
+`--crlf` matters on Windows: `git ls-files` emits CRLF here, so a pattern
+ending in `$` silently matches nothing without it. A scan that prints nothing
+because of line endings is a false pass.
 
 Reading the results:
 
@@ -62,10 +67,12 @@ Reading the results:
 - **Every liveness or security sentence** must point to an E5/T4 row in
   `docs/results.md`. If no row exists, the wording must be "not yet measured"
   or a stated limit. Remove or reword anything stronger.
-- **The third `rg`** must print nothing. A hit is face data, an embedding
-  database, model weights or a recording staged for commit: unstage it and
-  confirm `.gitignore` still covers `data/`, `models/`, `results/`, `*.db`,
-  `*.npz`, `*.onnx`.
+- **The two `git ls-files` scans** must print nothing. A hit is face data, an
+  embedding database, model weights or a recording staged for commit: unstage
+  it and confirm `.gitignore` still covers `data/`, `models/`, `results/`,
+  `*.db`, `*.npz`, `*.onnx`. The three banner PNGs under
+  `assets/banners/frs-studio/` are marketing art, not face data; any other
+  image is a finding.
 
 ## 3. Check the code boundaries the claims rely on
 
